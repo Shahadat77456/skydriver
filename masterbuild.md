@@ -62,7 +62,7 @@ Do not start a later stage before the owner tests the earlier stage on a real ph
 - [x] Web UI can call the Worker from the native shell (runtime/API base + native CORS allowlist).
 - [x] Android manifest microphone permission and speech-recognizer query added.
 - [x] Native Android speech recognition plugin added with MediaRecorder fallback.
-- [ ] Rebuilt debug APK built by GitHub Actions with the native speech plugin; release asset verified.
+- [x] Rebuilt debug APK built by GitHub Actions with the native speech plugin. Final run `52042508369` succeeded; release `android-debug-latest` has `skydriver-debug.apk` (4,915,773 bytes, SHA-256 `dad16ebc63be95c7a26f76c1d437c24d79224ffe27c8c38c48f1c792ff81cd2c`).
 - [ ] Owner test: install the debug APK on an Android phone; test text, Android voice recognition, fallback/error wording, and STOP.
 - [ ] Owner OK before Stage 2 (phone control).
 
