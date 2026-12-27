@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "android-shell/**"
+      - "native/**"
       - ".github/workflows/android-debug.yml"
   workflow_dispatch:
 
