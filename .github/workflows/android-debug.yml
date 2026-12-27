@@ -1,0 +1,108 @@
+name: Android Debug APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android-shell/**"
+      - ".github/workflows/android-debug.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-debug-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-debug-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SKYDRIVER_WEB_URL: ${{ vars.SKYDRIVER_WEB_URL || 'https://skydriver-itl0eo-preview.freebuff.site' }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK tools
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools"
+
+      - name: Install Android 17 SDK (API 37.0)
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
+
+      - name: Install shell dependencies
+        working-directory: android-shell
+        run: npm install --no-package-lock --no-audit --no-fund
+
+      - name: Fetch current web UI
+        working-directory: android-shell
+        run: npm run fetch:web
+
+      - name: Add Capacitor Android project
+        working-directory: android-shell
+        run: |
+          npx cap add android
+          npm run patch:android
+          npx cap sync android
+
+      - name: Build debug APK
+        working-directory: android-shell/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Collect APK and checksum
+        working-directory: android-shell
+        run: |
+          test -s android/app/build/outputs/apk/debug/app-debug.apk
+          mkdir -p out
+          cp android/app/build/outputs/apk/debug/app-debug.apk out/skydriver-debug.apk
+          (cd out && sha256sum skydriver-debug.apk > skydriver-debug.apk.sha256)
+          ls -lh out
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: skydriver-debug-apk
+          path: |
+            android-shell/out/skydriver-debug.apk
+            android-shell/out/skydriver-debug.apk.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish downloadable release APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view android-debug-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload android-debug-latest \
+              android-shell/out/skydriver-debug.apk \
+              android-shell/out/skydriver-debug.apk.sha256 \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create android-debug-latest \
+              android-shell/out/skydriver-debug.apk \
+              android-shell/out/skydriver-debug.apk.sha256 \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --prerelease \
+              --title "Skydriver Android debug APK" \
+              --notes "Debug test APK. Sideload only on consenting test phones. Built automatically from main."
+          fi
+          echo "### Download" >> "$GITHUB_STEP_SUMMARY"
+          echo "https://github.com/$GITHUB_REPOSITORY/releases/download/android-debug-latest/skydriver-debug.apk" >> "$GITHUB_STEP_SUMMARY"
