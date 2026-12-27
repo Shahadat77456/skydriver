@@ -1,4 +1,4 @@
-name: Android Debug APK
+name: Android APK
 
 on:
   push:
@@ -17,11 +17,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-debug-apk:
+  build-apk:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       SKYDRIVER_WEB_URL: ${{ vars.SKYDRIVER_WEB_URL || 'https://skydriver-itl0eo-preview.freebuff.site' }}
+      HAS_SIGNING: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && 'true' || 'false' }}
 
     steps:
       - name: Check out repository
@@ -61,32 +62,85 @@ jobs:
           npm run patch:android
           npx cap sync android
 
+      - name: Prepare release signing (only when signing secrets exist)
+        if: env.HAS_SIGNING == 'true'
+        working-directory: android-shell/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/pocketpilot-release.jks"
+          test -s "$RUNNER_TEMP/pocketpilot-release.jks"
+          node ../scripts/patch-signing.mjs
+
+      - name: Build signed release APK
+        if: env.HAS_SIGNING == 'true'
+        working-directory: android-shell/android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/pocketpilot-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
       - name: Build debug APK
+        if: env.HAS_SIGNING != 'true'
         working-directory: android-shell/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Collect APK and checksum
+        id: collect
         working-directory: android-shell
         run: |
-          test -s android/app/build/outputs/apk/debug/app-debug.apk
           mkdir -p out
-          cp android/app/build/outputs/apk/debug/app-debug.apk out/skydriver-debug.apk
-          (cd out && sha256sum skydriver-debug.apk > skydriver-debug.apk.sha256)
+          if [ -s android/app/build/outputs/apk/release/app-release.apk ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk out/pocketpilot.apk
+            (cd out && sha256sum pocketpilot.apk > pocketpilot.apk.sha256)
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            test -s android/app/build/outputs/apk/debug/app-debug.apk
+            cp android/app/build/outputs/apk/debug/app-debug.apk out/skydriver-debug.apk
+            (cd out && sha256sum skydriver-debug.apk > skydriver-debug.apk.sha256)
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
           ls -lh out
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: skydriver-debug-apk
+          name: pocketpilot-apk
           path: |
-            android-shell/out/skydriver-debug.apk
-            android-shell/out/skydriver-debug.apk.sha256
+            android-shell/out/*
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish downloadable release APK
+      - name: Publish signed APK release
+        if: steps.collect.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view android-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload android-latest \
+              android-shell/out/pocketpilot.apk \
+              android-shell/out/pocketpilot.apk.sha256 \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create android-latest \
+              android-shell/out/pocketpilot.apk \
+              android-shell/out/pocketpilot.apk.sha256 \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "PocketPilot Android APK" \
+              --notes "Signed release APK. Sideload only on consenting test phones while the app is in test. Install from a file; do not publish to Google Play."
+          fi
+          echo "### Download signed APK" >> "$GITHUB_STEP_SUMMARY"
+          echo "https://github.com/$GITHUB_REPOSITORY/releases/download/android-latest/pocketpilot.apk" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish debug APK for test phones
+        if: steps.collect.outputs.signed != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -102,8 +156,8 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --prerelease \
-              --title "Skydriver Android debug APK" \
+              --title "PocketPilot Android debug APK" \
               --notes "Debug test APK. Sideload only on consenting test phones. Built automatically from main."
           fi
-          echo "### Download" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Download debug APK" >> "$GITHUB_STEP_SUMMARY"
           echo "https://github.com/$GITHUB_REPOSITORY/releases/download/android-debug-latest/skydriver-debug.apk" >> "$GITHUB_STEP_SUMMARY"

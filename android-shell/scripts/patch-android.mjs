@@ -3,6 +3,7 @@
 // - install the native Android speech plugin and register it in MainActivity
 // - add Stage 2 phone control: AccessibilityService, test screen, config XML,
 //   strings, and an app-launch query so open_app can find launchable apps
+// - brand the app PocketPilot and inject the adaptive launcher icon
 // Usage: node patch-android.mjs [android project root] (default: ./android)
 
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -88,13 +89,16 @@ await writeFile(manifestPath, xml);
 
 const stringsPath = resolve(androidApp, "res/values/strings.xml");
 let strings = await readFile(stringsPath, "utf8");
+// Brand: the visible app name is PocketPilot. Internal ids, package name and
+// storage keys stay "skydriver" so existing installs and data keep working.
+strings = strings.replaceAll("Skydriver", "PocketPilot");
 const extraStrings = [
-  ["skydriver_accessibility_label", "Skydriver phone control"],
+  ["skydriver_accessibility_label", "PocketPilot phone control"],
   [
     "skydriver_accessibility_description",
-    "Skydriver reads the text on your screen and can tap, type, scroll and go back for tasks you start. It does not take screenshots.",
+    "PocketPilot reads the text on your screen and can tap, type, scroll and go back for tasks you start. It does not take screenshots.",
   ],
-  ["skydriver_test_screen_label", "Skydriver test screen"],
+  ["skydriver_test_screen_label", "PocketPilot test screen"],
 ];
 for (const [name, value] of extraStrings) {
   if (!strings.includes(`name="${name}"`)) {
@@ -105,6 +109,54 @@ for (const [name, value] of extraStrings) {
   }
 }
 await writeFile(stringsPath, strings);
+
+// PocketPilot adaptive launcher icon (vector). minSdk is 26, so every supported
+// phone uses this adaptive icon instead of the old mipmap PNG files.
+const drawableDir = resolve(androidApp, "res/drawable");
+const adaptiveDir = resolve(androidApp, "res/mipmap-anydpi-v26");
+const valuesDir = resolve(androidApp, "res/values");
+await mkdir(drawableDir, { recursive: true });
+await mkdir(adaptiveDir, { recursive: true });
+await mkdir(valuesDir, { recursive: true });
+await writeFile(
+  resolve(drawableDir, "pp_icon_foreground.xml"),
+  `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="560"
+    android:viewportHeight="560">
+    <group android:translateX="24" android:translateY="24">
+        <!-- phone body -->
+        <path android:fillColor="#FFFFFF" android:pathData="M202,92 H310 A44,44 0 0 1 354,136 V376 A44,44 0 0 1 310,420 H202 A44,44 0 0 1 158,376 V136 A44,44 0 0 1 202,92 Z" />
+        <!-- screen -->
+        <path android:fillColor="#0E1438" android:pathData="M202,118 H310 A28,28 0 0 1 338,146 V358 A28,28 0 0 1 310,386 H202 A28,28 0 0 1 174,358 V146 A28,28 0 0 1 202,118 Z" />
+        <!-- speaker -->
+        <path android:fillColor="#A5B4FC" android:pathData="M233,103 H279 A5,5 0 0 1 279,113 H233 A5,5 0 0 1 233,103 Z" />
+        <!-- paper plane (pilot) -->
+        <path android:fillColor="#FFFFFF" android:pathData="M312,196 L206,248 L254,260 L282,300 Z" />
+        <path android:fillColor="#7DD3FC" android:pathData="M254,260 L312,196 L282,300 Z" />
+    </group>
+</vector>
+`,
+);
+const adaptiveIcon = `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background"/>
+    <foreground android:drawable="@drawable/pp_icon_foreground"/>
+    <monochrome android:drawable="@drawable/pp_icon_foreground"/>
+</adaptive-icon>
+`;
+await writeFile(resolve(adaptiveDir, "ic_launcher.xml"), adaptiveIcon);
+await writeFile(resolve(adaptiveDir, "ic_launcher_round.xml"), adaptiveIcon);
+await writeFile(
+  resolve(valuesDir, "ic_launcher_background.xml"),
+  `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#3D2BD8</color>
+</resources>
+`,
+);
 
 const xmlDir = resolve(androidApp, "res/xml");
 await mkdir(xmlDir, { recursive: true });
@@ -135,6 +187,15 @@ const nativeFiles = [
 for (const file of nativeFiles) {
   await cp(resolve(nativeDir, file), resolve(appPackageDir, file));
 }
+
+// Visible test-screen text uses the new brand. Class and package names stay skydriver.
+const testActivityPath = resolve(appPackageDir, "SkydriverTestActivity.kt");
+let testActivity = await readFile(testActivityPath, "utf8");
+testActivity = testActivity
+  .replaceAll("Skydriver test screen", "PocketPilot test screen")
+  .replaceAll("Skydriver phone control", "PocketPilot phone control")
+  .replaceAll("Skydriver typed this", "PocketPilot typed this");
+await writeFile(testActivityPath, testActivity);
 
 console.log("Android manifest: microphone, speech queries, accessibility service, test screen ready");
 console.log("Android native: speech + phone control plugins copied and registered");

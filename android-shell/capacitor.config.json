@@ -1,6 +1,6 @@
 {
   "appId": "com.skydriver.app",
-  "appName": "Skydriver",
+  "appName": "PocketPilot",
   "webDir": "www",
   "server": {
     "androidScheme": "https"
