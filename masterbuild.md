@@ -66,12 +66,60 @@ Do not start a later stage before the owner tests the earlier stage on a real ph
 - [ ] Owner test: install the debug APK on an Android phone; test text, Android voice recognition, fallback/error wording, and STOP.
 - [ ] Owner OK before Stage 2 (phone control).
 
-## Stage 2 - Phone control (not started; waits for owner OK)
+## Stage 2 - Phone control (built 27 Dec 2026; awaits owner phone test)
+
+Owner note (27 Dec 2026): Stage 2 started before the Stage 1 phone test, because the owner will test later. Both gates stay open.
+
+### Scope
 
 - Kotlin Capacitor plugin with an Android `AccessibilityService`.
 - Read the screen as a numbered list of elements, text only, no screenshots.
 - Actions: `open_app`, `tap(element_id)`, `type`, `scroll`, `back`.
 - Clear consent screen; help for "Allow restricted settings"; a test screen for each action. Use test screens, not real third-party apps, until safety is done.
+
+### Native files
+
+- `native/android/SkydriverAccessibilityService.kt`: the service. Keeps one reference for the plugin. It does not store screen content.
+- `native/android/SkydriverPhoneController.kt`: reads the active screen as numbered text elements (text, description, class, button/field/scroll flags, bounds; up to 80 elements; password fields show `[hidden]`) and runs `tap`, `type`, `scroll`, `back`, `open_app`. Tap and scroll fall back to an accessibility gesture when a node does not accept the action.
+- `native/android/SkydriverPhonePlugin.kt`: Capacitor plugin `SkydriverPhone` with `getStatus`, `openAccessibilitySettings`, `openAppSettings`, `openTestScreen`, `readScreen`, `tap`, `type`, `scroll`, `back`, `openApp`.
+- `native/android/SkydriverTestActivity.kt`: native test screen with real Android views (a button, a text field, a 30-item scroll list, a back action) and a "Read screen" button. Test buttons call the same controller actions.
+- `MainActivity` registers `SkydriverPhonePlugin`.
+- Manifest: `<service>` with `BIND_ACCESSIBILITY_SERVICE`, `SkydriverTestActivity` (not exported), a `<queries>` entry for launcher apps (`open_app`), and the config XML `res/xml/skydriver_accessibility_service.xml` (`canRetrieveWindowContent`, `canPerformGestures`).
+- `android-shell/scripts/patch-android.mjs` injects all of this into the CI project (same script also patches the local `android/` project when given its path).
+
+### App UI
+
+- Settings -> "Phone control (Android, test)" opens the test panel (`PhoneControlModal`):
+  - Web browser: honest note that phone control works only in the Android app.
+  - First visit: consent screen (text only, no screenshots, actions only when asked, can turn off or uninstall).
+  - Status line, buttons to open Android accessibility settings and app info, refresh on return.
+  - "Allow restricted settings" help (Android 13+): App info -> three-dot menu -> Allow restricted settings, then Accessibility. Never tells the user to turn off Play Protect.
+  - Test buttons: Open test screen, Read current screen (numbered list), Open app by package name (default `com.android.settings`).
+- Chat flow is not wired to phone control yet (Stage 3). Chat copy is updated to say phone control is a test in Settings.
+
+### Stage 2 gate test steps (Android phone)
+
+1. Install the new debug APK from the `android-debug-latest` release (URL in Stage 1 test steps).
+2. Open Skydriver -> Settings -> "Open phone control test". Read the consent screen and tap "I understand - show setup".
+3. Tap "Open Android app info". If Android 13+ hides accessibility for this app, use the three-dot menu -> "Allow restricted settings" (steps are in the app).
+4. Tap "Open accessibility settings" (or go there from Android Settings) -> "Skydriver phone control" -> turn on -> accept the Android warning.
+5. Return to Skydriver. The status line must say "Phone control is on."
+6. Tap "Open test screen". On the test screen:
+   - "Read screen": a numbered text list appears (e.g. `1 "Skydriver test screen"`, buttons, the text field, the test list). No screenshot is used.
+   - "Test tap action": the "Taps: 0" counter goes up by one.
+   - "Test type action": "Skydriver typed this" appears in the text field.
+   - "Test scroll action" then "Read screen": later list items (for example "List item 8") show in the list.
+   - "Test back action": the test screen closes and Skydriver comes back.
+7. In Skydriver -> Phone control test: tap "Read current screen" (a numbered list of the Skydriver screen appears) and test "Open app" with `com.android.settings` (Android Settings opens).
+8. Report: phone model, Android version, and pass/fail for each step, including any exact error message.
+
+### Stage 2 status
+
+- [x] Native service, controller, plugin, test activity, manifest/config injection, JS wrapper, consent/test panel.
+- [x] `npm run typecheck` 0, `npm test` 129 passed, `npm run build` 0, local `patch-android.mjs android` OK.
+- [x] Debug APK rebuilt by GitHub Actions. Final run `52047324203` succeeded (commit `df13c856e048222a56703b1d2c4a476027ea6cf5`); release `android-debug-latest` has `skydriver-debug.apk` (4,938,598 bytes, SHA-256 `b8a86766b2b74d99e7d9e4afa69bd7386ee310bc8776a69fc03839fa676510df`). Earlier run `52046998005` failed on an incomplete intermediate commit and was replaced.
+- [ ] Owner phone test of the steps above.
+- [ ] Owner OK before Stage 3 (AI).
 
 ## Stage 3 - AI (not started; waits for Stage 2 OK)
 
