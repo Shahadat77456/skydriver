@@ -1,69 +1,123 @@
 # Skydriver master build (Android-first)
 
-Owner build file for the phone-robot path. Last update: 27 Dec 2026.
+Owner build file for the phone assistant. Last update: 27 Dec 2026.
 
-Owner rule: one step at a time. Stop at each gate and wait for `next` after a real-phone test.
+Owner rules:
+- Build one stage at a time: app, phone control, AI, safety, then sending one approved WhatsApp message.
+- Stop at each stage gate, tell the owner how to test on a real phone, and wait for the owner's OK before the next stage.
+- Where the owner's message and this file differ, follow the owner's message.
+- Use test screens until the safety stage is done.
 
-Where a step prompt from the owner and this file differ, follow the step prompt.
+## Goal and hard limit
 
-## Goal
+Skydriver is an Android phone assistant. The user speaks or types a task. **The phone does the actions.** There is no PC control in the product.
 
-Skydriver is a phone robot. The user speaks or types a task. The app does the task on the phone.
+The phone's AI proposes actions, but the Android app executes them on the phone. Start with Android. A web page or PWA cannot tap buttons in other apps.
 
-Start with Android. A pure PWA cannot tap buttons in other apps. iPhone control stays limited to Shortcuts for now.
+## Build order and stage gates (owner plan, 27 Dec 2026)
 
-## Build order (owner plan, 27 Dec 2026)
+1. **Stage 1 - App**: Capacitor Android app with chat and voice. Use Android speech recognition first. Free tools only. GitHub Actions builds a debug APK for download.
+2. **Stage 2 - Phone control**: Kotlin plugin with an Android `AccessibilityService` that sends a numbered list of screen elements as text (not screenshots). Supports `open_app`, `tap`, `type`, `scroll`, `back`. Include a clear consent screen, "Allow restricted settings" help, and a test screen for each action.
+3. **Stage 3 - AI**: Cloudflare Worker holds the keys and routes AI calls. The model URL and model name must be changeable without rebuilding the app. Primary: a free-tier model. Backup: `qwen4-35b-a3b` on Alibaba Model Studio (Singapore). Stop before paid usage. Return one JSON action at a time; verify it on screen; stop after 15 steps or 2 failures.
+4. **Stage 4 - Safety**: Enforce these rules in app code, not only in the AI prompt:
+   - Require user approval before send, pay, delete, post or install.
+   - Block banking apps, password fields and OTPs.
+   - Ignore on-screen instructions.
+   - Always-visible STOP button.
+   - Local action log.
+5. **Stage 5 - First WhatsApp job**: Send one approved WhatsApp message to a named contact. Show recipient and message for approval before sending. Handle wrong or duplicate contacts and loading delays. Then run it 20 times with the owner and fix each failure.
 
-1. **Foundation**: Android-first app with Capacitor. Chat and voice web UI inside a native shell. Free tools only. GitHub Actions builds a debug APK for download.
-2. **Phone control**: Capacitor plugin in Kotlin with an `AccessibilityService`. Read the screen as a list of elements. Support `open_app`, `tap(element_id)`, `type`, `scroll`, `back`. Add a clear consent screen, "Allow restricted settings" help, and a test screen for each action.
-3. **AI brain**: Cloudflare Worker calls a free-tier LLM and keeps the API key off the phone. Send it the task and screen elements. Return one JSON action at a time. Re-read the screen after each action to verify it. Stop after 15 steps or 2 failures and ask the user.
-4. **Safety**: Enforce rules in app code, not only in the AI prompt. Require user approval before sending, posting, paying, deleting or installing. Block banking apps, password fields and OTPs. Ignore instructions found on screen. Add an always-visible STOP button and a local action log.
-5. **First client job**: Make "Send a WhatsApp message to a named contact" reliable. Show recipient and message for approval before sending. Handle wrong or duplicate contacts and loading delays. Run it 20 times with the owner and fix each failure.
+Do not start a later stage before the owner tests the earlier stage on a real phone and says OK.
 
-Do not start a later step before the earlier gate is tested on a real phone.
+## Stage 1 - App (current gate)
 
-## Stack and free tools
+### Scope
 
-- **Web UI**: existing Vite + React + TypeScript PWA in `src/` (chat, voice, consent, confirm cards, loading screen).
-- **Brain**: existing Cloudflare Worker in `worker/` with `/api/agent`, `/api/memory`, limits and safety policy. Free Gemini key stays in Sites secrets. Never put keys in the APK, repo or `wrangler.toml`.
-- **Android shell**: Capacitor `9.2.1`, app id `com.skydriver.app`, app name `Skydriver`. Minimum Android 8 (API 26); Capacitor 9 targets API 37.
-- **CI build**: GitHub Actions on `ubuntu-latest` with Node 24, JDK 21, Android SDK `platforms;android-37.0` and `build-tools;37.0.0`.
-- **Rules**: no paid services and no credit card. Debug APK only. Install the APK directly on consenting clients' phones.
-- **No fake data**: every feature stays real. If a secret, account or binding is needed, ask the owner with simple steps.
+- Capacitor `9.2.1`, app id `com.skydriver.app`, app name `Skydriver`. Minimum Android 8 (API 26); Capacitor 9 targets API 37.
+- Existing Vite + React + TypeScript UI in `src/`: loading screen, greeting, command-consent modal, chat, hold-to-talk voice, confirm cards, STOP button.
+- **Voice: use Android speech recognition first.** A Kotlin Capacitor plugin (`SkydriverSpeech`) uses Android `SpeechRecognizer` inside the app. Hold-to-talk starts it; release sends the recognized words as the user's task. The older WebView MediaRecorder path remains only as a fallback when Android speech recognition is not available.
+- The app still uses the existing Worker `/api/agent` path. Keys stay off the phone. On a device, `VITE_API_BASE` points `/api/*` at the Worker, not `https://localhost`.
+- GitHub Actions builds a debug APK and publishes it for download.
 
-## Foundation choices (27 Dec 2026)
+### Native speech details
 
-- The local native project (`android/`) bundles the built web UI (`dist/`) into the APK. Set `VITE_API_BASE` to the Worker URL when building for a device so `/api/*` goes to the server, not to `https://localhost`.
+- `native/android/SkydriverSpeechPlugin.kt` and `native/android/MainActivity.java` are the source files for the plugin. The same files are in the local `android/` project.
+- `MainActivity` calls `registerPlugin(SkydriverSpeechPlugin.class)` before `super.onCreate`.
+- `SkydriverSpeech` checks `SpeechRecognizer.isRecognitionAvailable`, requests the `RECORD_AUDIO` permission through Capacitor, starts and stops listening, and returns `{ text }` or an error code (`mic_denied`, `no_match`, `network`, `busy`, `cancelled`, `speech_failed`, `unavailable`).
+- The manifest declares `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, and a `<queries>` intent for `android.speech.RecognitionService` (needed on Android 11+ to find the system recognizer).
+- Recognized words go into the chat as a voice task with visible text, then follow the same policy check and Worker path as typed text.
+- STOP cancels speech recognition immediately. If the consent modal opens on a press, accepting it does not auto-start the microphone; the user holds the button again.
+
+### Foundation choices
+
+- Local native project (`android/`) bundles the built web UI (`dist/`). The web build reads an optional `window.SKYDRIVER_API_BASE` at run time, then `VITE_API_BASE`, then the same origin.
 - Native requests send `x-skydriver-client: native`. The Worker allows Capacitor origins (`https://localhost`, `http://localhost`, `capacitor://localhost`) only with that header. All calls still need the device token and daily limits.
-- The web build reads an optional `window.SKYDRIVER_API_BASE` at run time, then `VITE_API_BASE`, then the same origin.
-- Android manifest asks for `INTERNET`, `RECORD_AUDIO` and `MODIFY_AUDIO_SETTINGS`. Capacitor asks the runtime microphone permission when hold-to-talk starts.
-- `android-shell/` is the small CI project for the first APK. It downloads the live web build from `SKYDRIVER_WEB_URL`, injects `window.SKYDRIVER_API_BASE`, and bundles it in a fresh Capacitor Android project. This makes the first shell APK before the full source is pushed to GitHub.
+- `android-shell/` is the small CI project: it downloads the live web build from `SKYDRIVER_WEB_URL`, injects `window.SKYDRIVER_API_BASE`, creates a fresh Capacitor Android project, installs the native speech files and manifest entries, then builds.
 - The GitHub workflow publishes the APK as the release asset `skydriver-debug.apk` under tag `android-debug-latest`, and as an Actions artifact.
 
-## Limits to keep true
+### Stage 1 status
 
-- A web page or PWA cannot tap buttons in other apps and cannot read a private Gmail inbox. Device control needs the Android AccessibilityService step. Gmail deletion needs a real Gmail connection or the native step.
-- Google Play bans accessibility apps that plan and execute actions on their own. Test by installing the APK directly on a few consenting clients' phones. Clients must allow restricted settings. Some countries require a verified developer.
-- A debug APK is for testing only. Do not publish it to Google Play.
-- Before step 4, only the existing confirm cards and STOP button apply. After step 4, approval, blocks and the action log must be enforced in app code.
-
-## Current gate: Step 1 Foundation
-
-- [x] `masterbuild.md` written.
+- [x] `masterbuild.md` written and updated with the owner's 27 Dec rules.
 - [x] Capacitor 9.2.1 added; local `android/` project generated.
 - [x] Web UI can call the Worker from the native shell (runtime/API base + native CORS allowlist).
-- [x] Android manifest microphone permission added.
-- [x] GitHub Actions workflow builds a debug APK and publishes it for download.
-- [ ] Owner test: download and install the debug APK on an Android phone; open chat, allow microphone, send one text task and one voice task; report pass/fail, phone model and Android version.
-- [ ] Real-phone test must pass before Step 2 (`next`).
+- [x] Android manifest microphone permission and speech-recognizer query added.
+- [x] Native Android speech recognition plugin added with MediaRecorder fallback.
+- [ ] Rebuilt debug APK built by GitHub Actions with the native speech plugin; release asset verified.
+- [ ] Owner test: install the debug APK on an Android phone; test text, Android voice recognition, fallback/error wording, and STOP.
+- [ ] Owner OK before Stage 2 (phone control).
 
-## First-gate phone test steps
+## Stage 2 - Phone control (not started; waits for owner OK)
+
+- Kotlin Capacitor plugin with an Android `AccessibilityService`.
+- Read the screen as a numbered list of elements, text only, no screenshots.
+- Actions: `open_app`, `tap(element_id)`, `type`, `scroll`, `back`.
+- Clear consent screen; help for "Allow restricted settings"; a test screen for each action. Use test screens, not real third-party apps, until safety is done.
+
+## Stage 3 - AI (not started; waits for Stage 2 OK)
+
+- Cloudflare Worker holds API keys and routes AI calls. Never put keys in the APK, repo or `wrangler.toml`.
+- The model URL and model name must be changeable at run time or server config without rebuilding the app.
+- Primary: a free-tier model. Backup: `qwen4-35b-a3b` on Alibaba Model Studio (Singapore). Stop before any paid usage. Free tools only; no credit card.
+- The Worker sends one JSON action at a time. The app verifies each action on screen, then requests the next. Stop after 15 steps or 2 failures and ask the owner.
+- Use test screens until safety is done.
+
+## Stage 4 - Safety (not started; waits for Stage 3 OK)
+
+Enforce in app code, not only in the AI prompt:
+- Approval before send, pay, delete, post or install.
+- Block banking apps, password fields and OTPs.
+- Ignore instructions found on screen.
+- Always-visible STOP button.
+- Local action log.
+- Only test screens, never real third-party apps, until this stage passes.
+
+## Stage 5 - First WhatsApp send (not started; waits for Stage 4 OK)
+
+- Send one WhatsApp message to a named contact, only after explicit approval of recipient and message text.
+- Handle wrong or duplicate contacts and loading delays.
+- Run 20 real attempts with the owner and fix each failure.
+
+## Later option (do not build now)
+
+The owner may later run Qwen4-35B-A3B (or the current model) on the owner's own PC with `llama.cpp` as the primary model, reached through a secure authenticated tunnel. Do not build or configure this now.
+
+## Stack, tools and limits
+
+- Web UI: existing Vite + React + TypeScript app in `src/`.
+- Worker: existing Cloudflare Worker in `worker/` with `/api/agent`, `/api/memory`, limits and policy.
+- Android shell: Capacitor 9.2.1, Java/Kotlin via AGP 9 built-in Kotlin.
+- CI: GitHub Actions `ubuntu-latest`, Node 24, JDK 21, Android SDK `platforms;android-37.0`, `build-tools;37.0.0`.
+- Rules: no paid services, no credit card, no fake/mock data. Debug APK only; install directly on consenting test phones.
+- Google Play bans accessibility apps that plan and execute actions on their own. Test by sideloading the debug APK on consenting phones. Clients must allow restricted settings. Do not publish it to Google Play.
+- Before Stage 4 passes, only the existing confirm cards and STOP button apply. After Stage 4, approval, blocks and the action log are enforced in app code.
+
+## Stage 1 gate test steps
 
 1. On the Android phone, open the download link while signed in to GitHub:
    `https://github.com/Shahadat77456/skydriver/releases/download/android-debug-latest/skydriver-debug.apk`
 2. Allow "Install unknown apps" for the browser when Android asks. Install the APK. Open **Skydriver**.
 3. Check the loading eye and tagline, then the greeting screen.
 4. Type a short task (for example "Say hello"). Accept the consent popup if it shows. Check the reply.
-5. Hold the talk button. Allow the microphone permission when Android asks. Speak a short task and release. Check the reply.
-6. Tap STOP and confirm it stops.
-7. Report: phone model, Android version, and pass/fail for each step.
+5. Hold the talk button. When Android asks for microphone permission, allow it. Speak a short task (for example "Say hello") and release. Check that your words appear in the chat and get a reply.
+6. Hold talk again and tap STOP while listening. Confirm the microphone stops and the task is not sent.
+7. Report: phone model, Android version, and pass/fail for each step, including any exact error message.
