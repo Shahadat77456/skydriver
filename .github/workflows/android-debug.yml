@@ -4,8 +4,17 @@ on:
   push:
     branches: [main]
     paths:
+      - "src/**"
+      - "worker/**"
+      - "shared/**"
+      - "public/**"
       - "android-shell/**"
       - "native/**"
+      - "index.html"
+      - "package.json"
+      - "package-lock.json"
+      - "vite.config.ts"
+      - "capacitor.config.ts"
       - ".github/workflows/android-debug.yml"
   workflow_dispatch:
 
@@ -21,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      SKYDRIVER_WEB_URL: ${{ vars.SKYDRIVER_WEB_URL || 'https://skydriver-itl0eo-preview.freebuff.site' }}
+      VITE_API_BASE: ${{ vars.VITE_API_BASE || 'https://skydriver-itl0eo-preview.freebuff.site' }}
       HAS_SIGNING: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && 'true' || 'false' }}
 
     steps:
@@ -47,13 +56,22 @@ jobs:
       - name: Install Android 17 SDK (API 37.0)
         run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
 
+      - name: Install web dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build web UI from this commit
+        run: npm run build
+
+      - name: Prepare shell web assets from this commit
+        run: |
+          rm -rf android-shell/www
+          mkdir -p android-shell/www
+          cp -R dist/. android-shell/www/
+          test -s android-shell/www/index.html
+
       - name: Install shell dependencies
         working-directory: android-shell
         run: npm install --no-package-lock --no-audit --no-fund
-
-      - name: Fetch current web UI
-        working-directory: android-shell
-        run: npm run fetch:web
 
       - name: Add Capacitor Android project
         working-directory: android-shell
@@ -157,7 +175,7 @@ jobs:
               --target "$GITHUB_SHA" \
               --prerelease \
               --title "PocketPilot Android debug APK" \
-              --notes "Debug test APK. Sideload only on consenting test phones. Built automatically from main."
+              --notes "Debug test APK. Sideload only on consenting test phones. Built from the main commit, not from a preview site."
           fi
           echo "### Download debug APK" >> "$GITHUB_STEP_SUMMARY"
           echo "https://github.com/$GITHUB_REPOSITORY/releases/download/android-debug-latest/skydriver-debug.apk" >> "$GITHUB_STEP_SUMMARY"
