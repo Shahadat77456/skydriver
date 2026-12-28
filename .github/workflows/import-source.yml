@@ -25,6 +25,7 @@ jobs:
           curl -fsSL --retry 5 --retry-delay 5 -o /tmp/source-export.tgz.enc "$SNAPSHOT_URL"
           openssl enc -d -aes-256-cbc -pbkdf2 -in /tmp/source-export.tgz.enc -out /tmp/source-export.tgz -pass pass:"$SNAPSHOT_PASS"
           tar xzf /tmp/source-export.tgz -C "$GITHUB_WORKSPACE"
+          rm -rf .github/workflows
           git checkout origin/main -- .github/workflows
           git rm -f android-shell/scripts/fetch-web.mjs || true
           git config user.name "PocketPilot import"
