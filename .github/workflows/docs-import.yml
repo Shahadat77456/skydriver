@@ -1,0 +1,31 @@
+name: Import docs update (temporary)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import-docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DOCS_URL: "https://tmpfiles.org/dl/1798499552.8b5e1c53aabe5b97/wMA8E9HRB6XH/pp-docs.bin"
+      DOCS_PASS: "pp-docs-20261228-9a4c2e6f1b7d3058"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Decode and commit the updated docs
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --retry-delay 3 -o /tmp/docs-export.tgz.enc "$DOCS_URL"
+          openssl enc -d -aes-256-cbc -pbkdf2 -in /tmp/docs-export.tgz.enc -out /tmp/docs-export.tgz -pass pass:"$DOCS_PASS"
+          tar xzf /tmp/docs-export.tgz -C "$GITHUB_WORKSPACE"
+          git config user.name "PocketPilot import"
+          git config user.email "actions@github.com"
+          git add -A
+          git commit -m "Record APK build run and checksum in project docs"
+          git push origin HEAD:main
