@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      SNAPSHOT_URL: "https://tmpfiles.org/dl/1798436048.e51530508578cdcc/w4AZ8YdOQyjy/pp-source.bin"
+      SNAPSHOT_URL: "https://tmpfiles.org/dl/1798436614.2300fa23ec97078e/w4AZ8YdOQyjy/pp-source.bin"
       SNAPSHOT_PASS: "pp-import-20261228-7f3a9c1e5b2d4f60"
     steps:
       - name: Check out repository
