@@ -135,7 +135,7 @@ Do not start until the owner says OK after the earlier gates.
 
 ## 28 Dec 2026 owner task list status
 
-1. **Backup and build** - repo confirmed private, no GitHub secrets; full source pushed after a secret scan; workflow now builds the APK from the pushed commit. Run and checksum are in `record.md` after the build.
+1. **Backup and build** - DONE (code and CI): repo confirmed private, no GitHub secrets; full source pushed to `main` after a secret scan (commit `f104aeb`); workflow builds the APK from the pushed commit. Run `52233707450` succeeded: debug APK 4,917,619 bytes, SHA-256 `10400982ce3ce4089565771f0facdb8592cc8c1e07e6cc95b5c15c41906ebb2a`. Install/run test on the phone: pending owner.
 2. **Cleanup** - blood-browser docs/VM tasks removed (no Worker route or secrets existed in the repo); no browser server. Native WebView + `@mozilla/readability` path kept for Android. Apple fee, Mac and native iOS app removed from the plan. Sales and paid export left for later.
 3. **Limits** - shared-key 429: one limited wait + one retry, clear message, safe stop, no repeated action; AI calls counted per task; Qwen stays optional/off.
 4. **iPhone** - skippable guide (Add to Home Screen, Siri shortcut hidden until the iCloud link, Apple's Voice Control); `#q=` fills the input only, never auto-sends, then clears; no claim of controlling iPhone apps.
