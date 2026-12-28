@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Readability harness</title>
+</head>
+<body>
+  <div id="status">pending</div>
+  <pre id="result"></pre>
+  <script type="module">
+    import { browseUrl } from "/src/lib/browse.ts";
+    const url = new URL("/fixtures/article.html", window.location.origin).toString();
+    browseUrl(url).then((r) => {
+      const status = document.getElementById("status");
+      const result = document.getElementById("result");
+      if (r.ok) {
+        status.textContent = "ok";
+        result.textContent = JSON.stringify(r);
+      } else {
+        status.textContent = "error:" + r.error;
+        result.textContent = JSON.stringify(r);
+      }
+    }).catch((e) => {
+      document.getElementById("status").textContent = "throw:" + (e && e.message);
+    });
+  </script>
+</body>
+</html>

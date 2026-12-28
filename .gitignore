@@ -10,3 +10,13 @@ coverage/
 .DS_Store
 /freebuff-sites-build/
 /site-dist/
+/android-shell/www/
+/android-shell/android/
+/android-shell/out/
+*.jks
+*.keystore
+*.jks.base64
+*.keystore.base64
+deploy/obscura/.env
+/android/
+/test-results/

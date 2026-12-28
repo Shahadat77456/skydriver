@@ -7,16 +7,26 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: "autoUpdate",
+      // main.tsx registers the service worker on the web; the native shell skips it.
+      injectRegister: null,
       includeAssets: ["icons/source.svg", "icons/favicon-64.png", "icons/apple-touch-icon.png"],
       manifest: {
-        name: "Skydriver",
-        short_name: "Skydriver",
-        description: "Skydriver — 3D spatial voice and chat phone agent.",
+        name: "PocketPilot",
+        short_name: "PocketPilot",
+        description: "PocketPilot — speak a task. Your phone does it. It asks before any risky step.",
         lang: "en",
         start_url: "/",
         scope: "/",
         display: "standalone",
         orientation: "portrait",
+        share_target: {
+          action: "/api/share",
+          method: "POST",
+          enctype: "multipart/form-data",
+          params: {
+            files: [{ name: "file", accept: ["image/*"] }],
+          },
+        },
         background_color: "#050814",
         theme_color: "#060913",
         icons: [

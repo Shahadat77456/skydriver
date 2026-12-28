@@ -3,9 +3,8 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "CI shell that bundles the deployed Skydriver web UI in a Capacitor Android app.",
+  "description": "CI shell that bundles the PocketPilot web UI built from this commit in a Capacitor Android app.",
   "scripts": {
-    "fetch:web": "node scripts/fetch-web.mjs",
     "patch:android": "node scripts/patch-android.mjs"
   },
   "dependencies": {

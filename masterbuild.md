@@ -1,171 +1,191 @@
-# Skydriver master build (Android-first)
+# PocketPilot master build (Android-first)
 
-Owner build file for the phone assistant. Last update: 27 Dec 2026.
+Owner build file for the phone assistant. Visible app name: **PocketPilot** (new brand, 27 Dec 2026; old name Skydriver). Internal ids such as `com.skydriver.app`, API paths, storage keys and the preview host stay `skydriver`. Last update: 28 Dec 2026.
 
 Owner rules:
 - Build one stage at a time: app, phone control, AI, safety, then sending one approved WhatsApp message.
 - Stop at each stage gate, tell the owner how to test on a real phone, and wait for the owner's OK before the next stage.
 - Where the owner's message and this file differ, follow the owner's message.
 - Use test screens until the safety stage is done.
+- Free tools only. No paid service or card. No production deploy without owner OK. Keys never in chat, repo, APK or `wrangler.toml`.
+- No fake or mock data in the shipped app. Real-time and functional only.
+- Never retry or repeat a send, payment or phone action.
 
 ## Goal and hard limit
 
-Skydriver is an Android phone assistant. The user speaks or types a task. **The phone does the actions.** There is no PC control in the product.
+PocketPilot is an Android phone assistant. The user speaks or types a task. **The phone does the actions.** There is no PC control in the product and no browser server.
 
-The phone's AI proposes actions, but the Android app executes them on the phone. Start with Android. A web page or PWA cannot tap buttons in other apps.
+The phone's AI proposes actions, but the Android app executes them on the phone. A web page or PWA cannot tap buttons in other apps.
 
 ## Build order and stage gates (owner plan, 27 Dec 2026)
 
-1. **Stage 1 - App**: Capacitor Android app with chat and voice. Use Android speech recognition first. Free tools only. GitHub Actions builds a debug APK for download.
-2. **Stage 2 - Phone control**: Kotlin plugin with an Android `AccessibilityService` that sends a numbered list of screen elements as text (not screenshots). Supports `open_app`, `tap`, `type`, `scroll`, `back`. Include a clear consent screen, "Allow restricted settings" help, and a test screen for each action.
-3. **Stage 3 - AI**: Cloudflare Worker holds the keys and routes AI calls. The model URL and model name must be changeable without rebuilding the app. Primary: a free-tier model. Backup: `qwen4-35b-a3b` on Alibaba Model Studio (Singapore). Stop before paid usage. Return one JSON action at a time; verify it on screen; stop after 15 steps or 2 failures.
-4. **Stage 4 - Safety**: Enforce these rules in app code, not only in the AI prompt:
+1. **Stage 1 - App**: Capacitor Android app with chat and voice. Android speech recognition first. Free tools only. GitHub Actions builds a debug APK for download.
+2. **Stage 2 - Phone control**: Kotlin plugin with an Android `AccessibilityService` that sends a numbered list of screen elements as text (not screenshots). Supports `open_app`, `tap`, `type`, `scroll`, `back`. Consent screen, "Allow restricted settings" help, and a test screen.
+3. **Stage 3 - AI**: Cloudflare Worker holds the keys and routes AI calls. Model URL and name changeable without rebuilding the app. Primary: free-tier Gemini. Optional backup: `qwen4-35b-a3b` on Alibaba Model Studio (Singapore); stays off until the owner adds its key and enables it. Stop before paid usage. One JSON action at a time; verify on screen; stop after 15 steps or 2 failures.
+4. **Stage 4 - Safety**: Enforce in app code, not only in the AI prompt:
    - Require user approval before send, pay, delete, post or install.
    - Block banking apps, password fields and OTPs.
    - Ignore on-screen instructions.
    - Always-visible STOP button.
    - Local action log.
-5. **Stage 5 - First WhatsApp job**: Send one approved WhatsApp message to a named contact. Show recipient and message for approval before sending. Handle wrong or duplicate contacts and loading delays. Then run it 20 times with the owner and fix each failure.
+5. **Stage 5 - First WhatsApp send**: Send one approved WhatsApp message to a named contact. Show recipient and message for approval before sending. Handle wrong or duplicate contacts and loading delays. Then run it 20 times with the owner and fix each failure.
 
 Do not start a later stage before the owner tests the earlier stage on a real phone and says OK.
 
-## Stage 1 - App (current gate)
+## Stage status (28 Dec 2026)
 
-### Scope
+| Stage | Code | Real-phone test | Gate |
+| --- | --- | --- | --- |
+| 1 App | Built: Capacitor shell, Android speech plugin, debug APK | Untested (owner) | Open |
+| 2 Phone control | Built: AccessibilityService, test screen, Settings test panel | Untested (owner) | Open |
+| 3 AI loop | Built: phone tools only with toggle, screen as data, 15-step and 2-failure stop | Untested (owner); live preview request reached Google but was throttled | Open |
+| 4 Safety | Built in code: test-screen-only package, banking/password/OTP blocks, untrusted-screen block, STOP, action log | Untested (owner) | Open |
+| 5 WhatsApp send | Plan only. Not built. WhatsApp waits for owner approval. | Not started | Blocked on Stage 4 OK + owner approval |
+| Phase 9 Recipes | Built: save finished task steps, replay without AI, Allow every step | Untested (owner) | Open |
+| Phase 10 Test and publish | Not started: waits for owner OK | Not started | Open |
 
-- Capacitor `9.2.1`, app id `com.skydriver.app`, app name `Skydriver`. Minimum Android 8 (API 26); Capacitor 9 targets API 37.
+## Stage 1 - App
+
+- Capacitor `9.2.1`, app id `com.skydriver.app`, visible name PocketPilot. Minimum Android 8 (API 26); Capacitor 9 targets API 37.
 - Existing Vite + React + TypeScript UI in `src/`: loading screen, greeting, command-consent modal, chat, hold-to-talk voice, confirm cards, STOP button.
-- **Voice: use Android speech recognition first.** A Kotlin Capacitor plugin (`SkydriverSpeech`) uses Android `SpeechRecognizer` inside the app. Hold-to-talk starts it; release sends the recognized words as the user's task. The older WebView MediaRecorder path remains only as a fallback when Android speech recognition is not available.
-- The app still uses the existing Worker `/api/agent` path. Keys stay off the phone. On a device, `VITE_API_BASE` points `/api/*` at the Worker, not `https://localhost`.
-- GitHub Actions builds a debug APK and publishes it for download.
+- **Voice: Android speech recognition first.** Kotlin plugin `SkydriverSpeech` uses Android `SpeechRecognizer`. Hold-to-talk starts it; release sends recognized words as the task. WebView MediaRecorder stays as fallback.
+- Worker path `/api/agent`; keys stay off the phone. On a device, `VITE_API_BASE` points `/api/*` at the Worker.
+- **APK build (updated 28 Dec 2026):** `.github/workflows/android-debug.yml` now builds the web UI from the pushed commit (`npm ci` + `npm run build`), copies `dist/` into `android-shell/www`, then builds the APK. It no longer downloads the preview site.
+- Release without signing secrets: `skydriver-debug.apk` at tag `android-debug-latest`. With the four signing secrets: signed `pocketpilot.apk` at tag `android-latest` (`docs/android-signing.md`).
+- [ ] Owner test on Android phone: install, text task, Android voice task, STOP while listening. Report phone model, Android version, pass/fail.
 
-### Native speech details
+## Stage 2 - Phone control
 
-- `native/android/SkydriverSpeechPlugin.kt` and `native/android/MainActivity.java` are the source files for the plugin. The same files are in the local `android/` project.
-- `MainActivity` calls `registerPlugin(SkydriverSpeechPlugin.class)` before `super.onCreate`.
-- `SkydriverSpeech` checks `SpeechRecognizer.isRecognitionAvailable`, requests the `RECORD_AUDIO` permission through Capacitor, starts and stops listening, and returns `{ text }` or an error code (`mic_denied`, `no_match`, `network`, `busy`, `cancelled`, `speech_failed`, `unavailable`).
-- The manifest declares `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, and a `<queries>` intent for `android.speech.RecognitionService` (needed on Android 11+ to find the system recognizer).
-- Recognized words go into the chat as a voice task with visible text, then follow the same policy check and Worker path as typed text.
-- STOP cancels speech recognition immediately. If the consent modal opens on a press, accepting it does not auto-start the microphone; the user holds the button again.
+- Native files: `native/android/SkydriverAccessibilityService.kt`, `SkydriverPhoneController.kt`, `SkydriverPhonePlugin.kt`, `SkydriverTestActivity.kt`; `MainActivity` registers the plugins.
+- Read screen: numbered text elements (text, description, class, button/field/scroll flags, bounds; up to 80; password fields `[hidden]`). No screenshots.
+- Actions: `open_app`, `tap`, `type`, `scroll`, `back`.
+- Settings -> "Phone control (Android, test)": consent screen, status, accessibility/app-info buttons, restricted-settings help, phone-chat toggle (off by default), test buttons.
+- [ ] Owner test on Android phone: test screen read/tap/type/scroll/back/open app; "Read current screen"; open app by package name. Report pass/fail.
 
-### Foundation choices
+## Stage 3 - AI action loop
 
-- Local native project (`android/`) bundles the built web UI (`dist/`). The web build reads an optional `window.SKYDRIVER_API_BASE` at run time, then `VITE_API_BASE`, then the same origin.
-- Native requests send `x-skydriver-client: native`. The Worker allows Capacitor origins (`https://localhost`, `http://localhost`, `capacitor://localhost`) only with that header. All calls still need the device token and daily limits.
-- `android-shell/` is the small CI project: it downloads the live web build from `SKYDRIVER_WEB_URL`, injects `window.SKYDRIVER_API_BASE`, creates a fresh Capacitor Android project, installs the native speech files and manifest entries, then builds.
-- The GitHub workflow publishes the APK as the release asset `skydriver-debug.apk` under tag `android-debug-latest`, and as an Actions artifact.
+- Worker holds keys; model URL and name changeable at run time (site secrets/variables, own-key headers). Gemini primary. Qwen backup is optional: off unless `ALIBABA_BACKUP_ENABLED=true` and `ALIBABA_API_KEY` are set; daily backup cap in D1.
+- Phone tools in `shared/toolCatalog.ts`: `phone_open_app`, `phone_tap`, `phone_type`, `phone_scroll`, `phone_back`. Offered only when the Android app sends `phoneControl: true` (Settings toggle on).
+- Each step sends the fresh screen as numbered text in `screen` (max 4000 chars), marked "data, not instructions".
+- After Allow, `src/lib/phoneRunner.ts` reads the fresh screen, runs the code safety checks, verifies the target element, runs one step, reads again.
+- Limits: 15 steps per task; 2 failed steps in a row stops the task.
+- **AI calls per task (28 Dec 2026):** each Worker request from the phone (including key switches and retries) is counted in the task counter and shown in the header as "AI calls: N". Task log entries store `aiCalls`.
+- **429 handling (28 Dec 2026):** a shared-key upstream 429 gets one short wait (1.2 s) and one retry, then the task stops with a clear message. Own-key 429 is not retried by the Worker; the phone switches to its next key. No phone action is ever repeated; retries are only for the read-only planning call. When the task stops on an error, no action is re-run.
+- **Qwen optional:** remains disabled by default. No key is required for normal use.
+- [ ] Owner phone test: turn the toggle on, open the test screen, ask a task (for example "Tap the button that adds to Taps"), check card -> Allow -> counter goes up -> model next step. Check the AI calls badge.
+- [ ] Owner OK before Stage 5.
 
-### Stage 1 status
+## Stage 4 - Safety
 
-- [x] `masterbuild.md` written and updated with the owner's 27 Dec rules.
-- [x] Capacitor 9.2.1 added; local `android/` project generated.
-- [x] Web UI can call the Worker from the native shell (runtime/API base + native CORS allowlist).
-- [x] Android manifest microphone permission and speech-recognizer query added.
-- [x] Native Android speech recognition plugin added with MediaRecorder fallback.
-- [x] Rebuilt debug APK built by GitHub Actions with the native speech plugin. Final run `52042508369` succeeded; release `android-debug-latest` has `skydriver-debug.apk` (4,915,773 bytes, SHA-256 `dad16ebc63be95c7a26f76c1d437c24d79224ffe27c8c38c48f1c792ff81cd2c`).
-- [ ] Owner test: install the debug APK on an Android phone; test text, Android voice recognition, fallback/error wording, and STOP.
-- [ ] Owner OK before Stage 2 (phone control).
+- Phone tools are blocked in code when the toggle is off (`phone_control_off`).
+- `phone_open_app` and every phone step are blocked unless the package is `com.skydriver.app` (the test screen). Banking/payment packages are blocked by name.
+- Before a phone step the fresh screen is checked: package must be the test screen; password/PIN/OTP/card wording blocked; instruction-like screen text blocked; hidden password fields and code-like editable fields blocked; typing credential text blocked.
+- Screen text is data only. STOP cancels pending cards and drops a step result if tapped mid-step. Action log records proposed / approved / cancelled / expired / handed_off / failed.
+- [ ] Owner phone test: wrong app blocked, password/code screen blocked, STOP cancels, action log shows phone steps.
+- [ ] After this gate passes and the owner says OK, other apps can be considered for Stage 5. Toggle stays off by default and test-screen-only until then.
 
-## Stage 2 - Phone control (built 27 Dec 2026; awaits owner phone test)
+## Stage 5 - First WhatsApp send (plan only; WhatsApp comes later after owner approval)
 
-Owner note (27 Dec 2026): Stage 2 started before the Stage 1 phone test, because the owner will test later. Both gates stay open.
+Not built. Waits for the owner's Stage 4 phone test pass and a separate OK.
 
-### Scope
+Plan:
+1. **Separate approval:** owner approves adding WhatsApp (`com.whatsapp`) to the allowed package list as a Stage 5-only change. Until then the test-screen-only rule stays.
+2. **Flow:** user says "Send WhatsApp to <named contact>: <text>" by voice or text.
+3. **Find the contact:** open WhatsApp, search the exact name from the user's request, read the numbered screen list. If zero or more than one contact matches, stop and ask the user with `ask_user`; never guess. Show the chat name and number (if visible) for confirmation.
+4. **Approval card:** show the exact recipient, the exact message text and the app before anything goes to the chat.
+5. **Typing only, no send:** type the message into the chat field and verify the typed text on screen. The final Send button is a separate, explicit approval. Never press send twice; never auto-retry a send. If loading takes time, wait by re-reading the screen (bounded), then stop and ask.
+6. **Failure handling:** wrong contact, duplicate name, unexpected popup, loading delay or missing Send button stops the task with a clear message. Two failed steps stop the task.
+7. **20 runs:** after the first approved message works, run 20 real attempts with the owner and fix each failure. Record every run (pass/fail, reason).
+8. **Not in Stage 5:** payments, money transfers, attachments, group chats unless the owner asks later, broadcasting.
 
-- Kotlin Capacitor plugin with an Android `AccessibilityService`.
-- Read the screen as a numbered list of elements, text only, no screenshots.
-- Actions: `open_app`, `tap(element_id)`, `type`, `scroll`, `back`.
-- Clear consent screen; help for "Allow restricted settings"; a test screen for each action. Use test screens, not real third-party apps, until safety is done.
+## 7-step owner plan (updated 28 Dec 2026)
 
-### Native files
+Owner rule: build one step at a time, wait for OK after each. Audit has no code.
 
-- `native/android/SkydriverAccessibilityService.kt`: the service. Keeps one reference for the plugin. It does not store screen content.
-- `native/android/SkydriverPhoneController.kt`: reads the active screen as numbered text elements (text, description, class, button/field/scroll flags, bounds; up to 80 elements; password fields show `[hidden]`) and runs `tap`, `type`, `scroll`, `back`, `open_app`. Tap and scroll fall back to an accessibility gesture when a node does not accept the action.
-- `native/android/SkydriverPhonePlugin.kt`: Capacitor plugin `SkydriverPhone` with `getStatus`, `openAccessibilitySettings`, `openAppSettings`, `openTestScreen`, `readScreen`, `tap`, `type`, `scroll`, `back`, `openApp`.
-- `native/android/SkydriverTestActivity.kt`: native test screen with real Android views (a button, a text field, a 30-item scroll list, a back action) and a "Read screen" button. Test buttons call the same controller actions.
-- `MainActivity` registers `SkydriverPhonePlugin`.
-- Manifest: `<service>` with `BIND_ACCESSIBILITY_SERVICE`, `SkydriverTestActivity` (not exported), a `<queries>` entry for launcher apps (`open_app`), and the config XML `res/xml/skydriver_accessibility_service.xml` (`canRetrieveWindowContent`, `canPerformGestures`).
-- `android-shell/scripts/patch-android.mjs` injects all of this into the CI project (same script also patches the local `android/` project when given its path).
+1. **AUDIT (done, 27 Dec 2026):** `docs/audit-openultron-obscura.md` (study only).
+2. **ANDROID (built):** PocketPilot brand, web icons and Android adaptive vector icon, Capacitor app, speech plugin, phone control, test screen, Stage 3 loop, Stage 4 safety. Icon/signing plan: `docs/android-signing.md`.
+3. **BACKEND (built on preview):** Cloudflare Worker holds keys, device/IP/global limits, memory, screen help, paid export gate; optional Qwen backup off by default. No production deploy.
+4. **BROWSING (cleaned 28 Dec 2026):** blood-browser, its docs, VM tasks and secrets are removed. No browser server. Android uses the app's WebView with `@mozilla/readability` and page HTML loaded through Capacitor's native HTTP bridge (https only, private hosts blocked, no cookies, 20k-char cap, 30s timeout). The web version can open https links in a new tab; it cannot read most other sites' page text because of browser CORS. Details: `docs/readability-e2e-test.md`. Page reading is a helper library; it is not yet wired to a chat tool (first jobs come later).
+5. **IOS (plan simplified 28 Dec 2026):** iPhone uses the PWA in Safari, an optional Siri shortcut whose button stays hidden until the owner gives the iCloud link (`VITE_ICLOUD_SHORTCUT_URL`), and Apple's Voice Control. The paid Apple Developer account, Mac build and native iOS app are removed from the plan. No claim of controlling iPhone apps. Details: `docs/iphone-guide.md`.
+6. **FIRST JOBS (not started):** (a) WhatsApp by voice (Stage 5, after approval); (b) browsing/prices with source links. Needs a decision on how page reading is exposed as a tool.
+7. **INSTALL PAGE (not started):** device-detect popup; Android APK from own server over HTTPS with picture steps for install/restricted settings/accessibility; iPhone guide steps; computer QR; honest permissions; never tell users to turn off Play Protect; no fake store badges; privacy policy and uninstall steps.
 
-### App UI
+Sales and paid export: left for later (`docs/sales-payments.md`). Export gate exists in code; no payment provider connected. No action now.
 
-- Settings -> "Phone control (Android, test)" opens the test panel (`PhoneControlModal`):
-  - Web browser: honest note that phone control works only in the Android app.
-  - First visit: consent screen (text only, no screenshots, actions only when asked, can turn off or uninstall).
-  - Status line, buttons to open Android accessibility settings and app info, refresh on return.
-  - "Allow restricted settings" help (Android 13+): App info -> three-dot menu -> Allow restricted settings, then Accessibility. Never tells the user to turn off Play Protect.
-  - Test buttons: Open test screen, Read current screen (numbered list), Open app by package name (default `com.android.settings`).
-- Chat flow is not wired to phone control yet (Stage 3). Chat copy is updated to say phone control is a test in Settings.
+## Phase 9 - Recipes (built 28 Dec 2026)
 
-### Stage 2 gate test steps (Android phone)
+Goal: save a task as steps on the phone and replay them without AI.
 
-1. Install the new debug APK from the `android-debug-latest` release (URL in Stage 1 test steps).
-2. Open Skydriver -> Settings -> "Open phone control test". Read the consent screen and tap "I understand - show setup".
-3. Tap "Open Android app info". If Android 13+ hides accessibility for this app, use the three-dot menu -> "Allow restricted settings" (steps are in the app).
-4. Tap "Open accessibility settings" (or go there from Android Settings) -> "Skydriver phone control" -> turn on -> accept the Android warning.
-5. Return to Skydriver. The status line must say "Phone control is on."
-6. Tap "Open test screen". On the test screen:
-   - "Read screen": a numbered text list appears (e.g. `1 "Skydriver test screen"`, buttons, the text field, the test list). No screenshot is used.
-   - "Test tap action": the "Taps: 0" counter goes up by one.
-   - "Test type action": "Skydriver typed this" appears in the text field.
-   - "Test scroll action" then "Read screen": later list items (for example "List item 8") show in the list.
-   - "Test back action": the test screen closes and Skydriver comes back.
-7. In Skydriver -> Phone control test: tap "Read current screen" (a numbered list of the Skydriver screen appears) and test "Open app" with `com.android.settings` (Android Settings opens).
-8. Report: phone model, Android version, and pass/fail for each step, including any exact error message.
+- `src/lib/recipes.ts`: recipes stored on this device in IndexedDB kv `recipes` (max 50 recipes, 15 steps each). Only confirm-risk action tools can be saved; `ask_user`, `finish`, unknown tools, nested args and oversized args are dropped. Step args are re-validated on load.
+- After a task finishes, if steps ran, the app offers "Save these N steps as a recipe?" with an editable name. The saved steps are the steps the user allowed and that ran.
+- Settings -> Recipes lists saved recipes with Run and Delete. Run replays the steps in order with **no AI calls**: each step appears as the normal Allow card with the exact content; the user must still tap Allow. Phone steps use the same Stage 4 checks and stay on the test screen unless the toggle is on. A cancel or a failed step stops the recipe; nothing is repeated. Recipes count zero AI calls (the header badge stays at 0).
+- While a recipe runs, new tasks and voice are blocked ("Finish or stop the recipe first"); STOP cancels the recipe and its pending card.
+- [x] Typecheck 0, tests pass, build 0 (see `record.md` for the exact run).
+- [ ] Owner phone test: finish a task with one or more actions, save the recipe, run it from Settings, check every step needs Allow and no AI call is made. Report pass/fail.
 
-### Stage 2 status
+## Phase 10 - Test and publish (not started; waits for owner OK)
 
-- [x] Native service, controller, plugin, test activity, manifest/config injection, JS wrapper, consent/test panel.
-- [x] `npm run typecheck` 0, `npm test` 129 passed, `npm run build` 0, local `patch-android.mjs android` OK.
-- [x] Debug APK rebuilt by GitHub Actions. Final run `52047324203` succeeded (commit `df13c856e048222a56703b1d2c4a476027ea6cf5`); release `android-debug-latest` has `skydriver-debug.apk` (4,938,598 bytes, SHA-256 `b8a86766b2b74d99e7d9e4afa69bd7386ee310bc8776a69fc03839fa676510df`). Earlier run `52046998005` failed on an incomplete intermediate commit and was replaced.
-- [ ] Owner phone test of the steps above.
-- [ ] Owner OK before Stage 3 (AI).
+Do not start until the owner says OK after the earlier gates.
 
-## Stage 3 - AI (not started; waits for Stage 2 OK)
+- 20-task real-device test table on a real Android phone (and iPhone PWA checks), with pass/fail for each task.
+- Edge tests: offline, microphone denied, 429/limit message, expired device token, wrong screen, wrong app, password screen, duplicate contact, STOP during a step, reload with a pending card (Continue banner).
+- `npm audit`, secret scan of the repo and APK, check no keys in commits/logs.
+- Publish PWA and APK release with checksum. Production deploy only after owner OK.
+- Paid persona studio/export stays later; sales provider choice stays with the owner.
 
-- Cloudflare Worker holds API keys and routes AI calls. Never put keys in the APK, repo or `wrangler.toml`.
-- The model URL and model name must be changeable at run time or server config without rebuilding the app.
-- Primary: a free-tier model. Backup: `qwen4-35b-a3b` on Alibaba Model Studio (Singapore). Stop before any paid usage. Free tools only; no credit card.
-- The Worker sends one JSON action at a time. The app verifies each action on screen, then requests the next. Stop after 15 steps or 2 failures and ask the owner.
-- Use test screens until safety is done.
+## 28 Dec 2026 owner task list status
 
-## Stage 4 - Safety (not started; waits for Stage 3 OK)
-
-Enforce in app code, not only in the AI prompt:
-- Approval before send, pay, delete, post or install.
-- Block banking apps, password fields and OTPs.
-- Ignore instructions found on screen.
-- Always-visible STOP button.
-- Local action log.
-- Only test screens, never real third-party apps, until this stage passes.
-
-## Stage 5 - First WhatsApp send (not started; waits for Stage 4 OK)
-
-- Send one WhatsApp message to a named contact, only after explicit approval of recipient and message text.
-- Handle wrong or duplicate contacts and loading delays.
-- Run 20 real attempts with the owner and fix each failure.
-
-## Later option (do not build now)
-
-The owner may later run Qwen4-35B-A3B (or the current model) on the owner's own PC with `llama.cpp` as the primary model, reached through a secure authenticated tunnel. Do not build or configure this now.
+1. **Backup and build** - repo confirmed private, no GitHub secrets; full source pushed after a secret scan; workflow now builds the APK from the pushed commit. Run and checksum are in `record.md` after the build.
+2. **Cleanup** - blood-browser docs/VM tasks removed (no Worker route or secrets existed in the repo); no browser server. Native WebView + `@mozilla/readability` path kept for Android. Apple fee, Mac and native iOS app removed from the plan. Sales and paid export left for later.
+3. **Limits** - shared-key 429: one limited wait + one retry, clear message, safe stop, no repeated action; AI calls counted per task; Qwen stays optional/off.
+4. **iPhone** - skippable guide (Add to Home Screen, Siri shortcut hidden until the iCloud link, Apple's Voice Control); `#q=` fills the input only, never auto-sends, then clears; no claim of controlling iPhone apps.
+5. **Android test** - new debug APK from the pushed commit; owner install guide given one step at a time; phone control stays test-screen-only.
+6. **Header toggle** - not started; waits for the owner's phone test pass on phone control and safety.
+7. **Floating `@winkfold/avatars` assistant** - not started; waits for the owner's OK after Stage 4 and task 6. Plan: pinned MIT package, 64 px, draggable, saved position, never covering STOP, toggle, Send, Hold to talk or confirmation cards.
 
 ## Stack, tools and limits
 
-- Web UI: existing Vite + React + TypeScript app in `src/`.
-- Worker: existing Cloudflare Worker in `worker/` with `/api/agent`, `/api/memory`, limits and policy.
-- Android shell: Capacitor 9.2.1, Java/Kotlin via AGP 9 built-in Kotlin.
+- Web UI: Vite + React + TypeScript in `src/`; UI copy in `src/locales/en.json`.
+- Worker: Cloudflare Worker in `worker/` with `/api/agent`, `/api/memory`, limits, screen help and paid export gate.
+- Android shell: Capacitor 9.2.1, Java/Kotlin via AGP 9 built-in Kotlin; `native/android/` copied in by `android-shell/scripts/patch-android.mjs`.
 - CI: GitHub Actions `ubuntu-latest`, Node 24, JDK 21, Android SDK `platforms;android-37.0`, `build-tools;37.0.0`.
-- Rules: no paid services, no credit card, no fake/mock data. Debug APK only; install directly on consenting test phones.
-- Google Play bans accessibility apps that plan and execute actions on their own. Test by sideloading the debug APK on consenting phones. Clients must allow restricted settings. Do not publish it to Google Play.
-- Before Stage 4 passes, only the existing confirm cards and STOP button apply. After Stage 4, approval, blocks and the action log are enforced in app code.
+- Rules: no paid services, no credit card, no fake/mock data. Debug APK only for tests; sideload on consenting test phones. Do not publish to Google Play.
+- iPhone: PWA + optional Siri shortcut + Apple's Voice Control. No native iOS app, no Apple fee, no Mac.
 
-## Stage 1 gate test steps
+## Stage 1/2 gate test steps
 
 1. On the Android phone, open the download link while signed in to GitHub:
    `https://github.com/Shahadat77456/skydriver/releases/download/android-debug-latest/skydriver-debug.apk`
-2. Allow "Install unknown apps" for the browser when Android asks. Install the APK. Open **Skydriver**.
+2. Allow "Install unknown apps" for the browser when Android asks. Install the APK. Open **PocketPilot**.
 3. Check the loading eye and tagline, then the greeting screen.
 4. Type a short task (for example "Say hello"). Accept the consent popup if it shows. Check the reply.
 5. Hold the talk button. When Android asks for microphone permission, allow it. Speak a short task (for example "Say hello") and release. Check that your words appear in the chat and get a reply.
 6. Hold talk again and tap STOP while listening. Confirm the microphone stops and the task is not sent.
-7. Report: phone model, Android version, and pass/fail for each step, including any exact error message.
+7. Open Settings -> "Open phone control test". Read the consent screen and tap "I understand - show setup".
+8. Tap "Open Android app info". If Android 13+ hides accessibility for this app, use the three-dot menu -> "Allow restricted settings" (steps are in the app).
+9. Tap "Open accessibility settings" (or go there from Android Settings) -> "PocketPilot phone control" -> turn on -> accept the Android warning.
+10. Return to PocketPilot. The status line must say "Phone control is on."
+11. Tap "Open test screen". On the test screen: read screen, test tap (Taps counter goes up), test type ("PocketPilot typed this" appears), test scroll then read screen, test back (test screen closes).
+12. In PocketPilot -> Phone control test: tap "Read current screen" and test "Open app" with `com.android.settings`.
+13. Report: phone model, Android version, and pass/fail for each step, including any exact error message.
+
+## Stage 3/4 phone test steps
+
+1. Install the latest debug APK from the link above.
+2. Settings -> "Open phone control test" -> consent -> enable accessibility -> status "Phone control is on."
+3. Turn on "Let chat use phone control (test screen only)".
+4. Tap "Open test screen".
+5. Go back to PocketPilot chat and ask: "Tap the button that adds to Taps".
+6. Check the card: title, app ("Phone test screen"), exact target. Tap Allow.
+7. Check the counter on the test screen went up and the next step appears if needed. Check "AI calls: N" in the header.
+8. Ask a task that opens Android Settings (for example by trying `phone_open_app` with another package) and confirm it is blocked.
+9. Tap STOP during a pending card or step. Confirm nothing runs and the result is not sent.
+10. Report phone model, Android version, pass/fail and any exact message.
+
+## Owner pending actions (28 Dec 2026)
+
+- Test the new debug APK on the Android phone (Steps 1, 2, 3, 4, 5, 9, 11, 12 and Stage 3/4 steps above). Reply PASS or describe the failure.
+- Stage 5 WhatsApp: reply with approval only after Stage 4 passes. WhatsApp stays blocked on the test screen until then.
+- iPhone: give the iCloud shortcut link when ready (the Siri shortcut button stays hidden until then).
+- Optional later: Android signing secrets for a signed release APK; remove the unused `DEVICE_DAILY_LIMIT` preview variable; optional Alibaba key/flag only if Qwen backup is wanted; sales provider choice and paid export remain later.
+- Phase 10 waits for owner OK.

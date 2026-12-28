@@ -47,7 +47,7 @@ class SkydriverTestActivity : Activity() {
         }
 
         add(TextView(this).apply {
-            text = "Skydriver test screen"
+            text = "PocketPilot test screen"
             textSize = 22f
             setTypeface(typeface, Typeface.BOLD)
         })
@@ -56,7 +56,7 @@ class SkydriverTestActivity : Activity() {
             text = if (SkydriverAccessibilityService.instance != null) {
                 "Phone control is on. Use a test button below."
             } else {
-                "Phone control is off. Turn on Skydriver phone control in Android accessibility settings, then come back."
+                "Phone control is off. Turn on PocketPilot phone control in Android accessibility settings, then come back."
             }
             textSize = 15f
         }
@@ -126,7 +126,7 @@ class SkydriverTestActivity : Activity() {
                     status.text = "Could not find a text field on screen."
                     return@setOnClickListener
                 }
-                val ok = SkydriverPhoneController.type(target.id, "Skydriver typed this")
+                val ok = SkydriverPhoneController.type(target.id, "PocketPilot typed this")
                 status.text = if (ok) {
                     "Typed into element #${target.id}."
                 } else {
