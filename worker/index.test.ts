@@ -341,8 +341,9 @@ describe("worker", () => {
       const offRes = await worker.fetch(postAgent({ text: "Hi" }), offEnv);
       expect(offRes.status).toBe(429);
       expect(await offRes.json()).toEqual({ ok: false, error: "rate_limited" });
-      // One limited retry after the upstream 429, then stop. No Qwen call.
-      expect(offFetch).toHaveBeenCalledTimes(2);
+      // Two tries on the main model and one short try on each free fallback model,
+      // then stop. No Qwen call.
+      expect(offFetch).toHaveBeenCalledTimes(4);
 
       // Enabled: backup answers once, then the daily backup cap blocks more calls.
       const onFetch = makeFetch();
@@ -359,10 +360,10 @@ describe("worker", () => {
       const first = await worker.fetch(postAgent({ text: "Hi" }), onEnv);
       expect(first.status).toBe(200);
       expect(await first.json()).toEqual({ ok: true, text: "Backup ok." });
-      // Two primary attempts (429 + limited retry) then one Qwen backup.
-      expect(onFetch).toHaveBeenCalledTimes(3);
+      // Two main-model attempts, two free fallback attempts, then one Qwen backup.
+      expect(onFetch).toHaveBeenCalledTimes(5);
       const backupUrls = onFetch.mock.calls.map((c) => String(c[0]));
-      expect(backupUrls[2]).toContain("dashscope-intl.aliyuncs.com");
+      expect(backupUrls[4]).toContain("dashscope-intl.aliyuncs.com");
 
       const second = await worker.fetch(
         postAgent({ text: "Hi" }, { "x-device-token": "b".repeat(64) }),
@@ -370,7 +371,7 @@ describe("worker", () => {
       );
       expect(second.status).toBe(429);
       expect(await second.json()).toEqual({ ok: false, error: "rate_limited" });
-      expect(onFetch).toHaveBeenCalledTimes(5);
+      expect(onFetch).toHaveBeenCalledTimes(9);
     } finally {
       globalThis.fetch = realFetch;
     }
@@ -401,12 +402,12 @@ describe("worker", () => {
       });
       const first = await worker.fetch(postAgent({ text: "Hi" }), shareEnv);
       expect(first.status).toBe(200);
-      // Primary 429 + limited retry + one Qwen backup.
-      expect(modelFetch).toHaveBeenCalledTimes(3);
+      // Primary 429 + limited retry + two free fallback attempts + one Qwen backup.
+      expect(modelFetch).toHaveBeenCalledTimes(5);
       const second = await worker.fetch(postAgent({ text: "Hi" }), shareEnv);
       expect(second.status).toBe(429);
       expect(await second.json()).toEqual({ ok: false, error: "device_limit", limit: 1 });
-      expect(modelFetch).toHaveBeenCalledTimes(3);
+      expect(modelFetch).toHaveBeenCalledTimes(5);
     } finally {
       globalThis.fetch = realFetch;
     }
@@ -430,7 +431,7 @@ describe("worker", () => {
       expect(await res.json()).toEqual({ ok: false, error: "upstream" });
       const urls = modelFetch.mock.calls.map((c) => String(c[0]));
       expect(urls.filter((u) => u.includes("aliyuncs")).length).toBe(1);
-      expect(urls.filter((u) => u.includes("generativelanguage")).length).toBe(2);
+      expect(urls.filter((u) => u.includes("generativelanguage")).length).toBe(4);
     } finally {
       globalThis.fetch = realFetch;
     }

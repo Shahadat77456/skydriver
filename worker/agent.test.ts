@@ -247,7 +247,7 @@ describe("POST /api/agent", () => {
     expect(contents[0].parts[1]).toEqual({ text: "What is this?" });
   });
 
-  it("retries once after a shared-key 429 with a short wait, then stops with rate_limited", async () => {
+  it("retries once after a shared-key 429 with a short wait, then tries the free fallback models", async () => {
     const fetchMock = mockFetch(new Response("{}", { status: 429 }));
     const res = await handleAgent(makeRequest({ text: "Hi" }), env, {
       fetch: fetchMock,
@@ -256,7 +256,88 @@ describe("POST /api/agent", () => {
     });
     expect(res.status).toBe(429);
     expect(await res.json()).toEqual({ ok: false, error: "rate_limited" });
+    // Two attempts on the main model, then one short attempt on each fallback model.
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(urls[2]).toContain("/models/gemini-3.5-flash-lite:");
+    expect(urls[3]).toContain("/models/gemini-3.1-flash-lite:");
+  });
+
+  it("switches to a free fallback model at once when the 429 quota hint is long", async () => {
+    const fetchMock = vi.fn<FetchLike>(async (url) => {
+      if (String(url).includes("/models/gemini-3.8-flash:")) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: 429,
+              status: "RESOURCE_EXHAUSTED",
+              details: [
+                { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "26001s" },
+              ],
+            },
+          }),
+          { status: 429 },
+        );
+      }
+      return gemini([{ text: "ok from fallback" }]);
+    });
+    const res = await handleAgent(makeRequest({ text: "Hi" }), env, {
+      fetch: fetchMock,
+      retryDelayMs: 0,
+      rateLimitDelayMs: 0,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, text: "ok from fallback" });
+    expect(res.headers.get("x-agent-model")).toBe("gemini-3.5-flash-lite");
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[1][0])).toContain("/models/gemini-3.5-flash-lite:");
+  });
+
+  it("skips a fallback model that is not found and uses the next free model", async () => {
+    const fetchMock = vi.fn<FetchLike>(async (url) => {
+      const u = String(url);
+      if (u.includes("/models/gemini-3.8-flash:") || u.includes("/models/gemini-3.5-flash-lite:")) {
+        return new Response("{}", { status: 429 });
+      }
+      return gemini([{ text: "ok from second fallback" }]);
+    });
+    const res = await handleAgent(makeRequest({ text: "Hi" }), env, {
+      fetch: fetchMock,
+      retryDelayMs: 0,
+      rateLimitDelayMs: 0,
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-agent-model")).toBe("gemini-3.1-flash-lite");
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("uses the fallback models after the main model stays busy with 503", async () => {
+    const fetchMock = vi.fn<FetchLike>(async (url) => {
+      const u = String(url);
+      if (u.includes("/models/gemini-3.8-flash:")) return new Response("busy", { status: 503 });
+      return gemini([{ text: "ok from fallback" }]);
+    });
+    const res = await handleAgent(makeRequest({ text: "Hi" }), env, {
+      fetch: fetchMock,
+      retryDelayMs: 0,
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-agent-model")).toBe("gemini-3.5-flash-lite");
+    // 2 tries on the main model, then 1 try on the first fallback model.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("never uses fallback models for an own key", async () => {
+    const fetchMock = mockFetch(new Response("{}", { status: 429 }));
+    const res = await handleAgent(makeRequest({ text: "Hi" }), env, {
+      fetch: fetchMock,
+      ownKey: "own-key-1234567890abcdef",
+      retryDelayMs: 0,
+      rateLimitDelayMs: 0,
+    });
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ ok: false, error: "key_limited" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("succeeds when the model answers after one limited 429 wait", async () => {
@@ -335,8 +416,9 @@ describe("POST /api/agent", () => {
     });
     expect(res.status).toBe(504);
     expect(await res.json()).toEqual({ ok: false, error: "timeout" });
-    expect(aborts).toBe(2);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // Two tries on the main model, then one short try on each fallback model.
+    expect(aborts).toBe(4);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it("does not retry an audio timeout, so a slow voice clip gets one long attempt", async () => {
@@ -356,8 +438,9 @@ describe("POST /api/agent", () => {
     );
     expect(res.status).toBe(504);
     expect(await res.json()).toEqual({ ok: false, error: "timeout" });
-    expect(aborts).toBe(1);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // One long try on the main model, then one short try on each fallback model.
+    expect(aborts).toBe(3);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     const body = JSON.parse(String(fetchMock.mock.calls[0][1].body)) as {
       generationConfig: { thinkingConfig: { thinkingLevel: string } };
     };
@@ -392,7 +475,8 @@ describe("POST /api/agent", () => {
     });
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ ok: false, error: "upstream" });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // Two tries on the main model, then one try on each fallback model.
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it("does not retry a 401 key error or a 500-free 400", async () => {

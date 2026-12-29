@@ -3,6 +3,7 @@ import { geminiToolDeclarations, validateToolCall } from "./tools";
 
 export interface AgentEnv {
   GEMINI_MODEL?: string;
+  GEMINI_FALLBACK_MODELS?: string;
   GEMINI_API_KEY?: string;
   GEMINI_CYBERWEAR_API?: string;
   OPENROUTER_API_KEY?: string;
@@ -34,6 +35,16 @@ export const MODEL_RETRY_DELAY_MS = 600;
 export const MODEL_MAX_ATTEMPTS = 2;
 // One limited wait after an upstream 429 (shared key). No long waits, no loops.
 export const RATE_LIMIT_RETRY_DELAY_MS = 1200;
+// Shared free-key quota is per model (29 Dec 2026: Gemini Helium gives 5/min and
+// 20/day; 3.5 and 3.1 Flash-Lite give 15/min and 500/day). When the main model is
+// out of quota or fails, these free models get one short try each.
+export const DEFAULT_FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+export const GEMINI_FALLBACK_TIMEOUT_MS = 12_000;
+export const GEMINI_FALLBACK_AUDIO_TIMEOUT_MS = 20_000;
+// A quota hint longer than this is not waited for: try the next free model instead.
+export const RATE_LIMIT_MAX_WAIT_MS = 6_000;
+// Total time for all model tries, with room inside the app's 75 s limit.
+export const GEMINI_TOTAL_BUDGET_MS = 64_000;
 
 // Statuses where trying the same read-only model call again can help.
 const RETRY_STATUSES = new Set([500, 502, 503, 504]);
@@ -231,6 +242,32 @@ function cleanModel(raw: string | undefined): string {
   return value;
 }
 
+/** Free fallback model ids for the shared key: env list, or the built-in list. */
+function fallbackModels(env: AgentEnv, primary: string, usingOwnKey: boolean): string[] {
+  if (usingOwnKey) return [];
+  const raw = (env.GEMINI_FALLBACK_MODELS ?? "").trim();
+  const items = raw ? raw.split(",") : DEFAULT_FALLBACK_MODELS;
+  const out: string[] = [];
+  for (const item of items) {
+    const id = cleanModel(item);
+    if (id && id !== primary && MODEL_PATTERN.test(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+/** Wait time from a 429 body (retryDelay), in ms. Undefined when absent. */
+async function quotaRetryDelayMs(res: Response): Promise<number | undefined> {
+  try {
+    const body = await res.text();
+    const match = body.match(/"retryDelay"\s*:\s*"([0-9]+(?:\.[0-9]+)?)s"/);
+    if (!match) return undefined;
+    const ms = Math.round(Number.parseFloat(match[1]) * 1000);
+    return Number.isFinite(ms) && ms >= 0 ? ms : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function decodedBytes(b64: string): number {
   const pad = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
   return Math.floor((b64.length * 3) / 4) - pad;
@@ -399,11 +436,16 @@ export async function handleAgent(
   };
 
   const fetchFn: FetchLike = deps.fetch ?? ((url, init) => fetch(url, init));
-  const timeoutMs = deps.timeoutMs ?? (input.audio ? GEMINI_AUDIO_TIMEOUT_MS : GEMINI_TIMEOUT_MS);
+  const primaryTimeoutMs =
+    deps.timeoutMs ?? (input.audio ? GEMINI_AUDIO_TIMEOUT_MS : GEMINI_TIMEOUT_MS);
   const retryDelayMs = deps.retryDelayMs ?? MODEL_RETRY_DELAY_MS;
   const rateLimitDelayMs = deps.rateLimitDelayMs ?? RATE_LIMIT_RETRY_DELAY_MS;
   const maxAttempts = Math.max(1, deps.maxAttempts ?? MODEL_MAX_ATTEMPTS);
-  const endpoint = `${API}/models/${encodeURIComponent(model)}:generateContent`;
+  const fallbackTimeoutMs =
+    deps.timeoutMs ??
+    (input.audio ? GEMINI_FALLBACK_AUDIO_TIMEOUT_MS : GEMINI_FALLBACK_TIMEOUT_MS);
+  const deadline = startedAt + GEMINI_TOTAL_BUDGET_MS;
+  const endpointFor = (id: string) => `${API}/models/${encodeURIComponent(id)}:generateContent`;
   const init = (signal: AbortSignal): RequestInit => ({
     method: "POST",
     headers: { "content-type": "application/json", "x-goog-api-key": key },
@@ -411,44 +453,89 @@ export async function handleAgent(
     signal,
   });
 
-  // One model call, with one safe retry on timeout, network error or 5xx.
-  // Shared-key 429 gets one short, limited backoff and one retry, then stops.
+  // The main model gets one safe retry on timeout, network error or 5xx.
+  // A shared-key 429 waits briefly (up to RATE_LIMIT_MAX_WAIT_MS) and retries once.
+  // When the main model still fails (quota used up, busy, slow), each free fallback
+  // model gets one short try, because every model has its own free-tier quota.
   // The model only plans: it never sends a message and never pays. Actions run on
   // the phone after the user taps Allow, so a retry cannot repeat an action.
-  // Own-key 429 is not retried here: the phone switches to its next key.
+  // Own-key calls use only the chosen model: the phone switches to its next key.
+  const plan: Array<{ id: string; attempts: number; timeoutMs: number }> = [
+    { id: model, attempts: maxAttempts, timeoutMs: primaryTimeoutMs },
+  ];
+  for (const id of fallbackModels(env, model, usingOwnKey)) {
+    plan.push({ id, attempts: 1, timeoutMs: fallbackTimeoutMs });
+  }
+
   let res: Response | null = null;
-  let failure: "timeout" | "upstream" = "upstream";
+  let usedModel = model;
   let attemptsUsed = 0;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    attemptsUsed = attempt;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    res = null;
-    try {
-      const attemptRes = await fetchFn(endpoint, init(controller.signal));
-      clearTimeout(timer);
-      const retryAfterLimit = attemptRes.status === 429 && !usingOwnKey;
-      if ((RETRY_STATUSES.has(attemptRes.status) || retryAfterLimit) && attempt < maxAttempts) {
-        const delay = retryAfterLimit ? rateLimitDelayMs : retryDelayMs;
-        if (delay > 0) await sleep(delay);
-        continue;
+  let quotaHit = false;
+  let timedOut = false;
+  for (let i = 0; i < plan.length; i += 1) {
+    const step = plan[i];
+    const isLast = i === plan.length - 1;
+    for (let attempt = 1; attempt <= step.attempts; attempt += 1) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      const wait = Math.max(1, Math.min(step.timeoutMs, remaining));
+      attemptsUsed += 1;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), wait);
+      let attemptRes: Response;
+      try {
+        attemptRes = await fetchFn(endpointFor(step.id), init(controller.signal));
+        clearTimeout(timer);
+      } catch {
+        clearTimeout(timer);
+        const failure = controller.signal.aborted ? "timeout" : "upstream";
+        if (failure === "timeout") timedOut = true;
+        // Audio: retrying after a timeout would double the wait and pass the app limit.
+        const canRetry = attempt < step.attempts && !(input.audio && failure === "timeout");
+        if (canRetry) {
+          if (retryDelayMs > 0) await sleep(retryDelayMs);
+          continue;
+        }
+        break;
       }
+
+      if (attemptRes.status === 429) {
+        quotaHit = true;
+        const hintMs = await quotaRetryDelayMs(attemptRes);
+        const delay = hintMs ?? rateLimitDelayMs;
+        const canRetry =
+          !usingOwnKey &&
+          attempt < step.attempts &&
+          (hintMs === undefined || hintMs <= RATE_LIMIT_MAX_WAIT_MS) &&
+          Date.now() + delay < deadline;
+        if (canRetry) {
+          if (delay > 0) await sleep(delay);
+          continue;
+        }
+        break;
+      }
+      if (RETRY_STATUSES.has(attemptRes.status)) {
+        if (attempt < step.attempts) {
+          if (retryDelayMs > 0) await sleep(retryDelayMs);
+          continue;
+        }
+        if (!isLast) break;
+      }
+      // A fallback model that rejects the request is skipped: try the next one.
+      if (i > 0 && !attemptRes.ok) break;
+      // A real answer, or a config error (bad key, missing model): stop here.
       res = attemptRes;
-      break;
-    } catch {
-      clearTimeout(timer);
-      failure = controller.signal.aborted ? "timeout" : "upstream";
-      // Audio: retrying after a timeout would double the wait and pass the app limit.
-      const canRetry = attempt < maxAttempts && !(input.audio && failure === "timeout");
-      if (canRetry) {
-        if (retryDelayMs > 0) await sleep(retryDelayMs);
-        continue;
-      }
+      usedModel = step.id;
       break;
     }
+    if (res) break;
   }
+
   if (!res) {
-    return failure === "timeout"
+    if (quotaHit) {
+      return json({ ok: false, error: usingOwnKey ? "key_limited" : "rate_limited" }, 429);
+    }
+    return timedOut
       ? json({ ok: false, error: "timeout" }, 504)
       : json({ ok: false, error: "upstream" }, 502);
   }
@@ -483,7 +570,7 @@ export async function handleAgent(
 
   // Per-task meta for the phone task log (provider, model, attempts, time, tokens).
   const meta: Record<string, string> = {
-    "x-agent-model": model,
+    "x-agent-model": usedModel,
     "x-agent-provider": "gemini",
     "x-agent-attempts": String(attemptsUsed),
     "x-agent-duration-ms": String(Date.now() - startedAt),

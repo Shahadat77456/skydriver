@@ -106,7 +106,7 @@
   "phone.step.done": "Phone step ran on the test screen. Check the screen, then the next step shows if needed.",
   "agent.error.bad_request": "PocketPilot could not read that message. Try again.",
   "agent.error.too_large": "That is too large to send. Try a shorter message or a smaller file.",
-  "agent.error.rate_limited": "The AI is busy right now. PocketPilot waited briefly and stopped safely. Nothing was run again. Wait a minute, then send a new task.",
+  "agent.error.rate_limited": "The free AI key is busy or used up for now, so PocketPilot stopped safely. Nothing was sent or paid. Wait a few minutes, or add your own free Gemini key in Settings.",
   "agent.error.timeout": "The AI took too long to answer. Check your internet, then try again. No action was run.",
   "agent.error.blocked": "PocketPilot cannot help with this request.",
   "agent.error.bad_tool_call": "PocketPilot gave a step it could not use. Try again.",

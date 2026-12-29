@@ -38,6 +38,7 @@ export interface Env extends LimitsEnv {
   ASSETS: Fetcher;
   FILES?: R2Bucket;
   GEMINI_MODEL?: string;
+  GEMINI_FALLBACK_MODELS?: string;
   GEMINI_API_KEY?: string;
   GEMINI_CYBERWEAR_API?: string;
   OPENROUTER_API_KEY?: string;
