@@ -93,7 +93,7 @@ function loadPhoneChat(): boolean {
 const MAX_STEPS = 15;
 const MAX_HISTORY = 12;
 const MAX_RECORD_MS = 30_000;
-const CLIENT_TIMEOUT_MS = 60_000;
+const CLIENT_TIMEOUT_MS = 75_000;
 
 function addSystem(text: string): Message {
   return { id: newId(), role: "system", kind: "text", text, at: Date.now() };

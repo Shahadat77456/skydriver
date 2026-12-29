@@ -24,9 +24,12 @@ export const MAX_HISTORY_CHARS = 8000;
 export const MAX_SUMMARY_CHARS = 500;
 // Numbered text list of the Android screen, sent only when phone control is on.
 export const MAX_SCREEN_CHARS = 4000;
-// Each attempt gets 20 s. A second attempt starts only for a timeout, a network
-// error or a 5xx answer. Total worst case is about 41 s, inside the app's 60 s limit.
+// Each text attempt gets 20 s. A second attempt starts only for a timeout, a network
+// error or a 5xx answer. Total worst case is about 41 s, inside the app's 75 s limit.
 export const GEMINI_TIMEOUT_MS = 20_000;
+// Voice clips take longer to understand. One audio attempt gets 45 s and is not
+// retried after a timeout, so the total stays inside the app's 75 s limit.
+export const GEMINI_AUDIO_TIMEOUT_MS = 45_000;
 export const MODEL_RETRY_DELAY_MS = 600;
 export const MODEL_MAX_ATTEMPTS = 2;
 // One limited wait after an upstream 429 (shared key). No long waits, no loops.
@@ -388,11 +391,15 @@ export async function handleAgent(
     contents,
     tools: [{ functionDeclarations: geminiToolDeclarations(phoneControl) }],
     // Low thinking keeps replies fast; default thinking took longer than 50 s in the Phase 3 test.
-    generationConfig: { maxOutputTokens: 2048, thinkingConfig: { thinkingLevel: "LOW" } },
+    // Voice clips use minimal thinking: with LOW, a 2 s clip took about 39 s.
+    generationConfig: {
+      maxOutputTokens: 2048,
+      thinkingConfig: { thinkingLevel: input.audio ? "MINIMAL" : "LOW" },
+    },
   };
 
   const fetchFn: FetchLike = deps.fetch ?? ((url, init) => fetch(url, init));
-  const timeoutMs = deps.timeoutMs ?? GEMINI_TIMEOUT_MS;
+  const timeoutMs = deps.timeoutMs ?? (input.audio ? GEMINI_AUDIO_TIMEOUT_MS : GEMINI_TIMEOUT_MS);
   const retryDelayMs = deps.retryDelayMs ?? MODEL_RETRY_DELAY_MS;
   const rateLimitDelayMs = deps.rateLimitDelayMs ?? RATE_LIMIT_RETRY_DELAY_MS;
   const maxAttempts = Math.max(1, deps.maxAttempts ?? MODEL_MAX_ATTEMPTS);
@@ -431,10 +438,13 @@ export async function handleAgent(
     } catch {
       clearTimeout(timer);
       failure = controller.signal.aborted ? "timeout" : "upstream";
-      if (attempt < maxAttempts) {
+      // Audio: retrying after a timeout would double the wait and pass the app limit.
+      const canRetry = attempt < maxAttempts && !(input.audio && failure === "timeout");
+      if (canRetry) {
         if (retryDelayMs > 0) await sleep(retryDelayMs);
         continue;
       }
+      break;
     }
   }
   if (!res) {

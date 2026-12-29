@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { parseQueryHash, takeQueryHash } from "./deeplink";
+import { parseQueryHash, shortcutLinkPrefix, takeQueryHash } from "./deeplink";
 
 describe("parseQueryHash", () => {
   it("reads text from #q=", () => {
@@ -24,6 +24,12 @@ describe("parseQueryHash", () => {
   it("caps very long text", () => {
     const long = `#q=${"a".repeat(3000)}`;
     expect(parseQueryHash(long)?.length).toBe(2000);
+  });
+});
+
+describe("shortcutLinkPrefix", () => {
+  it("builds a #q= link on the current site", () => {
+    expect(shortcutLinkPrefix()).toBe(`${window.location.origin}/#q=`);
   });
 });
 

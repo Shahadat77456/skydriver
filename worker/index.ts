@@ -196,6 +196,8 @@ async function routeAgent(request: Request, env: Env): Promise<Response> {
   }
 
   const ownKey = keyRaw || undefined;
+  // The Qwen backup cannot use audio. Do not replace a slow audio answer with it.
+  let inputHasAudio = false;
 
   // Read the request body to check user text before the model.
   // We need to clone the request since handleAgent will read it again.
@@ -206,6 +208,7 @@ async function routeAgent(request: Request, env: Env): Promise<Response> {
     let parsed: unknown = null;
     try { parsed = JSON.parse(raw); } catch { parsed = null; }
     const input = (parsed && typeof parsed === "object" ? parsed : {}) as Record<string, unknown>;
+    inputHasAudio = Boolean(input.audio && typeof input.audio === "object");
     const text = typeof input.text === "string" ? input.text : "";
     if (text) {
       const check = checkUserText(text);
@@ -256,7 +259,7 @@ async function routeAgent(request: Request, env: Env): Promise<Response> {
   const backupEnabled = (env.ALIBABA_BACKUP_ENABLED ?? "").trim().toLowerCase() === "true";
   const backupKey = (env.ALIBABA_API_KEY ?? "").trim();
   const canBackup =
-    backupEnabled && Boolean(backupKey) && !ownKey && provider !== "qwen" && !limitBlocked;
+    backupEnabled && Boolean(backupKey) && !ownKey && provider !== "qwen" && !limitBlocked && !inputHasAudio;
   const fallbackStatuses = new Set([429, 500, 502, 503, 504]);
   let finalRes = primaryRes;
   let finalProvider = provider;
@@ -270,7 +273,7 @@ async function routeAgent(request: Request, env: Env): Promise<Response> {
           ownKey: undefined,
           memoryContext,
           beforeModel: undefined,
-          // One attempt of 15 s: primary worst case (~41 s) + backup stays inside the app's 60 s limit.
+          // One attempt of 15 s: primary worst case (~41 s) + backup stays inside the app's 75 s limit.
           maxAttempts: 1,
           timeoutMs: 15_000,
         });

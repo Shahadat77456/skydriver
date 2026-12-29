@@ -339,6 +339,31 @@ describe("POST /api/agent", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("does not retry an audio timeout, so a slow voice clip gets one long attempt", async () => {
+    let aborts = 0;
+    const fetchMock = vi.fn<FetchLike>((_url, init) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => {
+          aborts += 1;
+          reject(new DOMException("aborted", "AbortError"));
+        });
+      });
+    });
+    const res = await handleAgent(
+      makeRequest({ audio: { mime: "audio/wav", data: "AAAA" } }),
+      env,
+      { fetch: fetchMock, timeoutMs: 5, retryDelayMs: 0 },
+    );
+    expect(res.status).toBe(504);
+    expect(await res.json()).toEqual({ ok: false, error: "timeout" });
+    expect(aborts).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1].body)) as {
+      generationConfig: { thinkingConfig: { thinkingLevel: string } };
+    };
+    expect(body.generationConfig.thinkingConfig.thinkingLevel).toBe("MINIMAL");
+  });
+
   it("retries the model call once after a 503 and returns the reply", async () => {
     let n = 0;
     const fetchMock = vi.fn<FetchLike>(async () => {

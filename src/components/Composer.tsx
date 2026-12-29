@@ -26,6 +26,8 @@ export default function Composer({
   const [held, setHeld] = useState(false);
   const galleryRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
+  const pressAt = useRef(0);
+  const pointerAt = useRef(0);
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -44,7 +46,15 @@ export default function Composer({
   function startHold(e: React.PointerEvent<HTMLButtonElement>) {
     e.preventDefault();
     if (busy) return;
+    pointerAt.current = Date.now();
+    // A tap while PocketPilot listens stops it. This lets Voice Control use one tap
+    // to start and one tap to send.
+    if (listening) {
+      onTalkEnd();
+      return;
+    }
     e.currentTarget.setPointerCapture?.(e.pointerId);
+    pressAt.current = Date.now();
     setHeld(true);
     onTalkStart();
   }
@@ -52,7 +62,20 @@ export default function Composer({
   function endHold() {
     if (!held) return;
     setHeld(false);
+    // A short tap keeps listening until the next tap. A hold sends when released.
+    if (Date.now() - pressAt.current < 400) return;
     onTalkEnd();
+  }
+
+  // Fallback for assistive tools that fire a click without pointer events.
+  function handleClick() {
+    if (busy) return;
+    if (Date.now() - pointerAt.current < 700) return;
+    if (listening) {
+      onTalkEnd();
+      return;
+    }
+    onTalkStart();
   }
 
   return (
@@ -130,11 +153,17 @@ export default function Composer({
         onPointerUp={endHold}
         onPointerCancel={endHold}
         onLostPointerCapture={endHold}
+        onClick={handleClick}
         onContextMenu={(e) => e.preventDefault()}
         onKeyDown={(e) => {
           if (busy) return;
           if ((e.key === " " || e.key === "Enter") && !e.repeat) {
             e.preventDefault();
+            if (listening) {
+              onTalkEnd();
+              return;
+            }
+            pressAt.current = Date.now() - 1000;
             setHeld(true);
             onTalkStart();
           }

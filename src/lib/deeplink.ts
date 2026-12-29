@@ -36,8 +36,18 @@ export function takeQueryHash(): string | null {
 }
 
 /**
- * iCloud shortcut link the owner provides. The Siri shortcut button stays
- * hidden until VITE_ICLOUD_SHORTCUT_URL holds a valid https link.
+ * Base link for the Siri shortcut: the shortcut appends dictated text after
+ * "#q=". That text only fills the input; the user still taps Send.
+ */
+export function shortcutLinkPrefix(): string {
+  if (typeof window === "undefined") return "/#q=";
+  return `${window.location.origin}/#q=`;
+}
+
+/**
+ * iCloud shortcut link the owner provides. When it is set, the guide shows the
+ * direct Add Siri shortcut button. Without it, the guide shows the steps to
+ * make the shortcut on the iPhone.
  */
 export function icloudShortcutUrl(): string {
   const raw = String(import.meta.env?.VITE_ICLOUD_SHORTCUT_URL ?? "").trim();

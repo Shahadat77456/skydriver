@@ -1,7 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { tr } from "../i18n";
 import { CloseIcon } from "./Icons";
-import { icloudShortcutUrl } from "../lib/deeplink";
+import { icloudShortcutUrl, shortcutLinkPrefix } from "../lib/deeplink";
 
 type Props = {
   open: boolean;
@@ -9,16 +9,28 @@ type Props = {
   onClose: () => void;
 };
 
-const VOICE_STEPS = ["1", "2", "3", "4", "5", "6"];
+const VOICE_STEPS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
 /**
  * Skippable guide for iPhone. Shows Add to Home Screen, the Siri shortcut
- * (only when the owner added the iCloud link) and Apple's Voice Control.
- * PocketPilot cannot read or tap other apps on iPhone.
+ * (direct link when the owner added the iCloud link, otherwise the steps to
+ * make it on the phone) and Apple's Voice Control. PocketPilot cannot read or
+ * tap other apps on iPhone.
  */
 export default function IphoneGuide({ open, onClose }: Props) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const shortcut = icloudShortcutUrl();
+  const linkPrefix = shortcutLinkPrefix();
+  const [copied, setCopied] = useState(false);
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(linkPrefix);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -81,7 +93,24 @@ export default function IphoneGuide({ open, onClose }: Props) {
                 </a>
               </>
             ) : (
-              <small className="setting-hint">{tr("iphone.shortcutNoLink")}</small>
+              <>
+                <small className="setting-hint">{tr("iphone.shortcutHint")}</small>
+                <ol className="privacy-list">
+                  <li>{tr("iphone.shortcutMake1")}</li>
+                  <li>{tr("iphone.shortcutMake2")}</li>
+                  <li>{tr("iphone.shortcutMake3", { link: linkPrefix })}</li>
+                  <li>{tr("iphone.shortcutMake4")}</li>
+                  <li>{tr("iphone.shortcutMake5")}</li>
+                </ol>
+                <div className="action-card-buttons">
+                  <a className="btn-3d btn-cancel" href="shortcuts://">
+                    {tr("iphone.shortcutOpen")}
+                  </a>
+                  <button type="button" className="btn-3d btn-cancel" onClick={() => { void copyLink(); }}>
+                    {copied ? tr("iphone.shortcutCopied") : tr("iphone.shortcutCopy")}
+                  </button>
+                </div>
+              </>
             )}
           </div>
 
