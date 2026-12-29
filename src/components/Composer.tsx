@@ -147,6 +147,7 @@ export default function Composer({
       <button
         type="button"
         className={`hold-talk-btn${talking ? " is-listening" : ""}`}
+        aria-label={tr("composer.talkLabel")}
         aria-pressed={talking}
         disabled={busy}
         onPointerDown={startHold}

@@ -17,8 +17,8 @@ The guide has three parts:
    4. Turn on Voice Control and follow the setup to choose a language.
    5. Say "Open PocketPilot" to open the app.
    6. Say "Show numbers" to see tappable numbers, then say a number or a button name.
-   7. In PocketPilot, tap "Talk" once to start and tap it again to send. A hold also works.
-   8. Voice Control can open or close apps, go to the Home Screen and swipe on iPhone by voice (for example "Open Maps", "Close Maps", "Go home", "Swipe up").
+   7. In PocketPilot, say "Tap Talk" to start. Say "Tap Talk" again to send. A hold also works.
+   8. Voice Control can open apps, go back, go to the Home Screen, tap items and swipe on iPhone by voice (for example "Open Maps", "Go home", "Go back", "Swipe up"). Say "Show commands" to see more.
    9. You can turn Voice Control off at any time in Settings.
 
    Voice Control is Apple's built-in feature. PocketPilot cannot turn it on or send Voice Control commands for the user. PocketPilot can open safe links and drafts when the user allows a step.
