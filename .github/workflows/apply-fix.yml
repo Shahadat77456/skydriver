@@ -1,0 +1,29 @@
+name: Apply fix patch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Apply patch from preview site
+        run: |
+          set -euo pipefail
+          curl -fsSL https://skydriver-itl0eo-preview.freebuff.site/fix2-20261229.patch -o /tmp/fix.patch
+          echo "4974543d9722f617d9a9acfa003e8f2412963e4cf216fa11591e9723d7d7a7de  /tmp/fix.patch" | sha256sum -c -
+          git apply --whitespace=nowarn /tmp/fix.patch
+          rm -f .github/workflows/apply-fix.yml
+          git config user.name "Freebuff"
+          git config user.email "cloud@freebuff.local"
+          git add -A
+          git commit -m "Use Apple-documented Voice Control commands in iPhone guide"
+          git push origin HEAD:main
